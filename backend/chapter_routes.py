@@ -8,7 +8,10 @@ from hashlib import sha256
 import json
 import os
 import re
+import zipfile
 from fastapi import HTTPException, Request, UploadFile, Response
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from mangaclean.services.chapter import Chapter, natural_key
 from mangaclean.services.export_preflight import write_verified_image
@@ -85,7 +88,7 @@ def register(namespace):
                     return m.public_state()
 
             # 2. If it's a single image file
-            if target.is_file() and target.suffix.lower() in {'.png', '.jpg', '.jpeg'}:
+            if target.is_file() and target.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}:
                 source = m.read_image(target)
                 name = target.name
                 doc = m.Document(source=source, working=source.copy(), source_name=name,
@@ -104,9 +107,9 @@ def register(namespace):
                         open_chapter(m, mc)
                         return m.public_state()
 
-                images = [f for f in target.iterdir() if f.is_file() and f.suffix.lower() in {'.png', '.jpg', '.jpeg'}]
+                images = [f for f in target.iterdir() if f.is_file() and f.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}]
                 if not images:
-                    raise HTTPException(422, 'No PNG or JPEG images found in that folder.')
+                    raise HTTPException(422, 'No PNG, JPEG, or WebP images found in that folder.')
                 images.sort(key=lambda f: natural_key(f.name))
                 if len(images) > 200:
                     images = images[:200]
@@ -155,7 +158,7 @@ def register(namespace):
             identity=(id(store.document),store.document.revision if store.document else 0)
         try:
             for file in sorted(files,key=lambda f:natural_key(f.filename or '')):
-                if Path(file.filename or '').suffix.lower() not in {'.png','.jpg','.jpeg'}:raise HTTPException(422,'Chapter import supports PNG/JPEG only.')
+                if Path(file.filename or '').suffix.lower() not in {'.png','.jpg','.jpeg','.webp'}:raise HTTPException(422,'Chapter import supports PNG, JPEG, and WebP only.')
                 paths.append((Path(file.filename).name,await m.bounded_upload(file,100_000_000)))
             with store.lock:
                 m.check_idle()
@@ -236,6 +239,8 @@ def register(namespace):
                         payload = m.encode_png(artwork)
                         doc._encoded_working = payload
                         doc._encoded_working_key = working_key
+            elif kind == 'mask':
+                payload = m.encode_png(m.render_detection_mask(doc))
             else:
                 raise HTTPException(400, 'Invalid image kind.')
             return Response(payload, media_type='image/png', headers={'Cache-Control': 'no-store'})
@@ -276,6 +281,48 @@ def register(namespace):
                 except (ValueError,OSError,m.TypesettingUnavailable,HTTPException) as error:
                     errors.append(dict(pageId=page['id'],message=str(getattr(error,'detail',error))))
             return dict(directory=str(folder),files=written,errors=errors,verified=not errors,state=m.public_state())
+
+    @app.get('/v1/export/zip')
+    def export_pages_zip(request: Request, kind: str = 'png'):
+        m.require_auth(request.headers.get('authorization'))
+        if kind not in {'png', 'jpeg'}:
+            raise HTTPException(422, 'Choose PNG or JPEG.')
+        ext = '.png' if kind == 'png' else '.jpg'
+        with store.lock:
+            m.check_idle()
+            doc_active = store.require()
+            chapter = getattr(store, 'chapter', None)
+            folder = m.CACHE / 'exports'
+            folder.mkdir(exist_ok=True)
+            zip_path = folder / f'{uuid4().hex}.zip'
+            with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                if chapter and chapter.pages:
+                    chapter.flush(store)
+                    for index, page in enumerate(chapter.pages, 1):
+                        doc = store.document if page['id'] == chapter.active else chapter.decode(page['id'])
+                        m.require_export_ready(doc)
+                        rendered = m.composite_page(doc)
+                        stem = re.sub(r'[^A-Za-z0-9_-]+', '-', Path(page['name']).stem)[:70] or 'page'
+                        img_tmp = folder / f'{uuid4().hex}{ext}'
+                        try:
+                            write_verified_image(img_tmp, rendered)
+                            archive.write(img_tmp, f'{index:03d}-{stem}{ext}')
+                        finally:
+                            img_tmp.unlink(missing_ok=True)
+                    base_name = 'yuchi-chapter-export.zip'
+                else:
+                    m.require_export_ready(doc_active)
+                    rendered = m.composite_page(doc_active)
+                    stem = re.sub(r'[^A-Za-z0-9_-]+', '-', Path(doc_active.source_name).stem)[:70] or 'page'
+                    img_tmp = folder / f'{uuid4().hex}{ext}'
+                    try:
+                        write_verified_image(img_tmp, rendered)
+                        archive.write(img_tmp, f'{stem}-clean{ext}')
+                    finally:
+                        img_tmp.unlink(missing_ok=True)
+                    base_name = f'{stem}-clean.zip'
+            return FileResponse(zip_path, media_type='application/zip', filename=base_name,
+                                background=BackgroundTask(zip_path.unlink, missing_ok=True))
 
     @app.post('/v1/bubbles/{identifier}/exclude')
     def exclude_bubble(identifier: str,request: Request):

@@ -15,14 +15,10 @@
 .size-stepper{display:flex;align-items:end;gap:4px}
 .size-stepper>label{min-width:0;flex:1}
 .size-stepper>button{height:30px;min-width:26px;padding:4px}
-@media(max-width:1100px){.studio-project{max-width:70px}.studio-brand{gap:6px}.header-actions{gap:3px}.engine-job{max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
-.studio-header {gap:8px;height:auto;min-height:var(--studio-header-height);padding-block:6px}
-.header-actions,.header-document-actions,.header-page-stepper {display:flex;align-items:center;gap:4px;flex:none}
-.header-actions {margin-inline-start:0;order:0}
-.studio-brand {order:1}
-.studio-brand small {display:none}
-.studio-project {order:2;min-width:0}
-.header-document-actions {margin-inline-start:auto;order:3}
+@media(max-width:1100px){.studio-project{max-width:90px}.studio-brand{gap:6px}.header-actions{gap:3px}.engine-job{max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.header-document-actions,.header-page-stepper {display:flex;align-items:center;gap:4px;flex:none}
+.header-actions {display:flex;align-items:center;gap:6px;min-width:0;flex:1;justify-content:center}
+.header-document-actions {margin-inline-start:auto}
 .header-page-stepper {border-inline-end:1px solid var(--studio-border);padding-inline-end:4px}
 .header-page-stepper output {min-width:36px;text-align:center;font-variant-numeric:tabular-nums;font-weight:650}
 .studio-header .chrome-button {background:var(--studio-elevated);color:var(--studio-text)}

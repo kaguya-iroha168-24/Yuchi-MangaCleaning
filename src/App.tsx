@@ -4,26 +4,24 @@ import { PageNavigation } from './ui/pageNavigation';
 import { processingPageIds, processingMessage, refreshJobImages, textCleanHint } from './ui/processing';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@radix-ui/react-tooltip';
-import { ArrowUpDown, CircleHelp, Combine, Eye, FolderOpen, Layers3, ListOrdered, Scissors, Trash2, X } from 'lucide-react';
+import { ArrowUpDown, CircleHelp, Combine, Eye, FolderOpen, Layers3, ListOrdered, Paintbrush, Plus, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
 import { MangaCleanLogo } from './components/MangaCleanIcons';
-import { Api, ApiError, type DetectionMode, type ExportPreflight, type Job, type LayerPatch, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
+import { Api, ApiError, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
 import { ChapterNavigator } from './components/ChapterNavigator';
 import { AtelierHomeScreen } from './components/AtelierHomeScreen';
-import { addOrUpdateRecentProject, updateProjectInfo, createThumbnailDataUrl, loadRecentProjects } from './utils/recentProjectsStorage';
-import { ContextToolbar, DockResizeHandle, EngineStatusBar, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail, type DockTab } from './components/StudioShell';
-import { PreferencesDialog, type TranslationSettings } from './components/PreferencesDialog';
-import { ExportStudioModal } from './components/ExportStudioModal';
-import { LayersPanel, type LayerOpacityState } from './components/LayersPanel';
-import { HealingPanel, type HealingPatchEntry, type HealingToolMode } from './components/HealingPanel';
+import { addOrUpdateRecentProject, updateProjectInfo, createThumbnailDataUrl } from './utils/recentProjectsStorage';
+import { loadAtelierSettings } from './utils/settingsStorage';
+import { ContextToolbar, DockResizeHandle, EngineStatusBar, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail } from './components/StudioShell';
+import { PreferencesDialog, QuickExportDialog, type TranslationSettings } from './components/PreferencesDialog';
+import { type HealingToolMode } from './components/HealingPanel';
 import { blocksStudioShortcuts, resolveStudioShortcut } from './ui/shortcuts';
-import { CanvasWorkspace, ViewportModeControls, ViewportZoomControls, type CanvasTool } from './components/CanvasWorkspace';
+import { CanvasWorkspace, ViewportModeControls, ViewportZoomControls, type CanvasTool, type PcdStage } from './components/CanvasWorkspace';
 import { SourceTextDialog, sessionForRegion, type TextEditSession } from './components/SourceTextDialog';
 import { RegionInteraction, type RegionRect } from './ui/regionEditing';
 import { computeAutoFitFontSize, evaluateDialogueOverflow } from './ui/mangaUtils';
 import { QolCanvasContext } from './ui/qolContext';
 import { TypographySession } from './ui/typography';
-import { TypographyCardControls, TypographyControls, TypographyLayerList } from './components/Typography';
-import { ImageAdjustments } from './components/ImageAdjustments';
+import { TypographyControls, TypographyExportNotice, TypographyLayerList } from './components/Typography';
 import { ViewportController, type Point } from './ui/viewport';
 
 type Tool = CanvasTool;
@@ -86,22 +84,22 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [operation, setOperation] = useState<string | null>(null);
   const [operationProgress, setOperationProgress] = useState<number | undefined>(undefined);
-  const [leftCollapsed, setLeftCollapsed] = useState(() => window.innerWidth < 1120);
+  const initialAtelierSettings = useMemo(() => loadAtelierSettings(), []);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [leftWidth, setLeftWidth] = useState(220);
+  const [leftWidth, setLeftWidth] = useState(150);
   const [rightWidth, setRightWidth] = useState(300);
-  const [dockTab, setDockTab] = useState<DockTab>('Script');
   const [exportOpen, setExportOpen] = useState(false);
-  const [showOriginal, setShowOriginal] = useState(true);
-  const [showWorking, setShowWorking] = useState(true);
-  const [showRegions, setShowRegions] = useState(true);
+  const [showOriginal] = useState(true);
+  const [showWorking] = useState(true);
+  const [showRegions] = useState(true);
   const [showSelection, setShowSelection] = useState(true);
   const [regionGesture, setRegionGesture] = useState(false);
   const [textEditor, setTextEditor] = useState<TextEditSession | null>(null);
   const [textEditorError, setTextEditorError] = useState('');
   const interaction = useMemo(() => new RegionInteraction(), []);
   const typography = useMemo(() => new TypographySession(), []);
-  const typographyLive = useSyncExternalStore(typography.subscribe, typography.getSnapshot);
+  const typographyLive = useSyncExternalStore(typography.subscribe, typography.getSnapshot, typography.getSnapshot);
   const [typographyDirty, setTypographyDirty] = useState(false);
   const [activeLayer, setActiveLayer] = useState<'bubble' | 'source' | 'dialogue' | null>(null);
   const [selectedDialogueId, setSelectedDialogueId] = useState<string | null>(null);
@@ -140,20 +138,20 @@ export default function App() {
 
   const [brushRadius, setBrushRadius] = useState(15);
   const [maskUrl, setMaskUrl] = useState<string | null>(null);
+  const [pcdStage, setPcdStage] = useState<PcdStage>('final');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [layerOpacity, setLayerOpacity] = useState<LayerOpacityState>({ typeset: 100, mask: 70, working: 100, original: 100 });
-  const [healingMode, setHealingMode] = useState<HealingToolMode>('ai-brush');
-  const [healingDilation, setHealingDilation] = useState(2);
-  const [healingContextPadding, setHealingContextPadding] = useState(64);
-  const [autoHealOnRelease, setAutoHealOnRelease] = useState(true);
+  const [layerOpacity] = useState({ typeset: 100, mask: 70, working: 100, original: 100 });
+  const [, setHealingMode] = useState<HealingToolMode>('ai-brush');
+  const [inpaintEngine, setInpaintEngine] = useState<'lama' | 'opencv'>(() => initialAtelierSettings.inpainting.defaultEngine);
+  const [healingDilation, setHealingDilation] = useState(() => initialAtelierSettings.inpainting.autoDilation ?? 2);
+  const [healingContextPadding] = useState(64);
+  const [autoHealOnRelease] = useState(true);
   const [pureColor, setPureColor] = useState<[number, number, number]>([255, 255, 255]);
   const [eyedropperActive, setEyedropperActive] = useState(false);
-  const [healingPatches, setHealingPatches] = useState<Record<string, HealingPatchEntry[]>>({});
-  const [method, setMethod] = useState('Auto / Recommended');
+  const [method, setMethod] = useState(() => initialAtelierSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended');
   const [provider, setProvider] = useState('shima_v1');
-  const [detectionMode, setDetectionMode] = useState<DetectionMode>(() => localStorage.getItem('yuchi-tauri-detection-mode') === 'text' ? 'text' : 'bubble');
+  const [detectionMode, setDetectionMode] = useState<DetectionMode>(() => initialAtelierSettings.bubbleOcr.detectionModel === 'ogkalu' || localStorage.getItem('yuchi-tauri-detection-mode') === 'text' ? 'text' : 'bubble');
   const [includeFreeText, setIncludeFreeText] = useState<boolean>(() => localStorage.getItem('yuchi-tauri-include-free-text') !== 'false');
-  const [, setInspector] = useState<'Review' | 'Cleaning' | 'Text'>('Review');
   const [manualRect, setManualRect] = useState<[number, number, number, number] | null>(null);
   const [text, setText] = useState('');
   const [activeTextId, setActiveTextId] = useState<string | null>(null);
@@ -212,9 +210,21 @@ export default function App() {
   const activeDialogue = document?.dialogues?.find(text => text.id === selectedDialogueId)
     ?? (activeLayer === 'source' && activeText
       ? document?.dialogues.find(text => text.source_region_id === activeText.id) ?? null
-      : linkedDialogues.length === 1 ? linkedDialogues[0] : null);
+      : linkedDialogues[0] ?? null);
   const jobActive = state.job?.status === 'queued' || state.job?.status === 'running';
   const running = jobActive && !state.job?.editingAllowed;
+
+  useEffect(() => {
+    if (pcdStage !== 'mask' || !api || !document) return;
+    let cancelled = false;
+    void api.image('mask')
+      .then(url => {
+        if (cancelled) { URL.revokeObjectURL(url); return; }
+        setMaskUrl(url);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [pcdStage, api, document?.pageId, document?.revision]);
 
   const reportError = useCallback((reason: unknown) => {
     setError(reason instanceof Error ? reason.message : String(reason));
@@ -382,7 +392,7 @@ export default function App() {
           setEyedropperActive(false);
           return;
         }
-        if (dockTab === 'Healing' && preview && !busy && !running) {
+        if (preview && !busy && !running) {
           event.preventDefault();
           setPreview(null);
           setMaskUrl(null);
@@ -407,7 +417,7 @@ export default function App() {
           setBrushRadius(prev => Math.max(1, Math.min(120, prev + delta)));
           return;
         }
-        if (event.key === 'Enter' && dockTab === 'Healing' && preview && !busy && !running) {
+        if (event.key === 'Enter' && preview && !busy && !running) {
           event.preventDefault();
           clean();
           return;
@@ -490,7 +500,9 @@ export default function App() {
         setOperationProgress(undefined);
         next = await client.upload(files[0], discard);
       } else {
-        const sortedFiles = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        const sortedFiles = [...files].sort((a, b) =>
+          ((a as any).webkitRelativePath || a.name).localeCompare(((b as any).webkitRelativePath || b.name), undefined, { numeric: true, sensitivity: 'base' }),
+        );
         setOperation(`Importing ${sortedFiles.length} images…`);
         setOperationProgress(undefined);
         next = await client.uploadPages(sortedFiles, append, discard);
@@ -498,7 +510,9 @@ export default function App() {
       frames.clearCache();
       // Auto-detect project metadata & thumbnail for real persistent card history
       try {
-        const sortedFiles = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        const sortedFiles = [...files].sort((a, b) =>
+          ((a as any).webkitRelativePath || a.name).localeCompare(((b as any).webkitRelativePath || b.name), undefined, { numeric: true, sensitivity: 'base' }),
+        );
         const firstFile = sortedFiles[0];
         const relPath = (firstFile as any)?.webkitRelativePath || '';
         const folderName = relPath.includes('/') ? relPath.split('/')[0] : '';
@@ -592,8 +606,10 @@ export default function App() {
       : (detectionMode === 'text' ? `Detecting text (1/${count})…` : `Detecting bubbles (1/${count})…`);
     setOperation(initialLabel);
     setOperationProgress(0);
-    const job = detectionMode === 'text' ? await api.post<Job>('/v1/detect-text', {ids, include_free_text: includeFreeText})
-      : await api.post<Job>('/v1/process', {provider,ids,skip_ocr:true,output_mode:composition.text_mode ?? 'clean'});
+    const inpaintMethodParam = inpaintEngine === 'opencv' ? 'telea' : 'lama';
+    const job = detectionMode === 'text'
+      ? await api.post<Job>('/v1/detect-text', { ids, include_free_text: includeFreeText, inpaint_method: inpaintMethodParam })
+      : await api.post<Job>('/v1/process', { provider, ids, skip_ocr: true, output_mode: composition.text_mode ?? 'clean', inpaint_method: inpaintMethodParam });
     setState(previous => ({...previous,job}));
   }); };
   const translate = (scope: 'bubble' | 'text' | 'page' | 'chapter') => {
@@ -672,21 +688,6 @@ export default function App() {
     if (selected.size > 1) return client.post<Preview>('/v1/bubbles/preview', { ids: [...selected] });
     return client.post<Preview>(`/v1/bubbles/${active!.id}/preview`);
   };
-  const recordHealingPatch = (label: string, roi?: number[], changedPixels = 0) => {
-    if (!document) return;
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const entry: HealingPatchEntry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label,
-      roi,
-      changedPixels,
-      time,
-    };
-    setHealingPatches(prev => ({
-      ...prev,
-      [document.pageId]: [entry, ...(prev[document.pageId] ?? [])].slice(0, 15),
-    }));
-  };
   const clampPoints = (points: Point[]) =>
     document
       ? points.map(point => [
@@ -710,13 +711,6 @@ export default function App() {
           color: pureColor,
         });
         await refresh(api, true);
-        recordHealingPatch(
-          mode === 'paint'
-            ? `Pure Brush (${pureColor[0]},${pureColor[1]},${pureColor[2]})`
-            : 'Restore Raw Pixels',
-          undefined,
-          clamped.length,
-        );
       }, tool === 'heal-pure' ? 'Painting pure pixels…' : 'Restoring raw pixels…');
       return;
     }
@@ -738,7 +732,7 @@ export default function App() {
       }
       void action(async () => {
         await flushEdits();
-        const response = await api.post<{ result?: { roi?: number[]; changedPixels?: number } }>('/v1/healing/roi', {
+        await api.post('/v1/healing/roi', {
           pageId: document.pageId,
           points: clamped,
           radius: brushRadius,
@@ -747,8 +741,7 @@ export default function App() {
           method,
         });
         await refresh(api, true);
-        recordHealingPatch('AI Brush ROI', response.result?.roi, response.result?.changedPixels ?? 0);
-      }, 'Smart ROI Inpainting…');
+      }, 'Spot Clean Inpainting…');
       return;
     }
     if (!preview) return;
@@ -769,7 +762,7 @@ export default function App() {
     await flushEdits();
     const prepared = preview ?? await requestSelectionPreview(api);
     if(!prepared.maskPixels)throw new Error('The selected area has no valid cleaning mask. Correct the mask first.');
-    const response = await api.post<{ result?: { roi?: number[]; changedPixels?: number } }>('/v1/clean/confirm',{
+    await api.post('/v1/clean/confirm',{
       previewId:prepared.id,
       method,
       radius:3,
@@ -777,7 +770,6 @@ export default function App() {
       contextPadding: healingContextPadding,
     });
     setPreview(null);setMaskUrl(null);setManualRect(null);setShowMask(false);setTool('select');await refresh(api,true);
-    recordHealingPatch('Mask Repair Applied', response.result?.roi, response.result?.changedPixels ?? prepared.maskPixels);
   }, 'Cleaning selected pixels…'); };
   const handleRectComplete = (rect: [number, number, number, number]) => {
     setManualRect(rect);
@@ -785,11 +777,11 @@ export default function App() {
       createDialogue(rect);
       return;
     }
-    if (tool === 'manual' && dockTab === 'Healing' && api && document && !composition.artwork_locked && !busy && !running) {
+    if (tool === 'manual' && api && document && !composition.artwork_locked && !busy && !running) {
       if (autoHealOnRelease) {
         void action(async () => {
           await flushEdits();
-          const response = await api.post<{ result?: { roi?: number[]; changedPixels?: number } }>('/v1/healing/roi', {
+          await api.post('/v1/healing/roi', {
             pageId: document.pageId,
             rect,
             dilation: healingDilation,
@@ -797,7 +789,6 @@ export default function App() {
             method,
           });
           await refresh(api, true);
-          recordHealingPatch('Rect Smart ROI', response.result?.roi ?? rect, response.result?.changedPixels ?? rect[2] * rect[3]);
         }, 'Smart ROI Rect Repair…');
       } else {
         void action(async () => {
@@ -810,17 +801,29 @@ export default function App() {
       }
     }
   };
-  const selectHealingMode = (nextMode: HealingToolMode) => {
-    setHealingMode(nextMode);
-    setEyedropperActive(false);
-    if (nextMode === 'ai-brush') setTool('heal-brush');
-    else if (nextMode === 'rect-repair') { resetSelection(); setTool('manual'); }
-    else if (nextMode === 'mask-erase') { setTool(preview ? 'mask-erase' : 'heal-restore'); }
-    else if (nextMode === 'pure-paint') setTool('heal-pure');
-    else if (nextMode === 'restore-raw') setTool('heal-restore');
-  };
   const selectBubble = (id: string, multi: boolean) => { if (!multi) setActiveTextId(null); setSelected(previous => { const next = multi ? new Set(previous) : new Set<string>(); if (next.has(id)) next.delete(id); else next.add(id); return next; }); setPreview(null); setMaskUrl(null); };
   const download = (kind: string) => { if (api) void action(async () => { await flushEdits(); const receipt = await api.save(kind); setState(receipt.state); setSaveNotice((kind === 'project' ? 'Saved and verified: ' : 'Exported and verified: ') + receipt.path); }); };
+  const exportChapterFolder = (kind: 'png' | 'jpeg') => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      const result = await api.post<{ directory: string; files: unknown[]; errors: Array<{ pageId: string; message: string }>; state: State }>('/v1/pages/export', { kind });
+      setState(result.state);
+      if (result.errors?.length) {
+        setError(`${result.errors.length} page(s) failed export: ${result.errors[0].message}`);
+      } else {
+        setSaveNotice(`Exported ${result.files.length} page(s) to ${result.directory}`);
+      }
+    }, 'Exporting chapter folder…');
+  };
+  const exportChapterZip = (kind: 'png' | 'jpeg') => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      await api.exportZip(kind);
+      setSaveNotice(`Exported verified ${kind.toUpperCase()} archive (.zip).`);
+    }, 'Preparing ZIP archive…');
+  };
   const changeComposition = (settings: PageComposition) => {
     if (!api || !document || busy || running || regionGesture) return;
     void action(async () => {
@@ -829,15 +832,6 @@ export default function App() {
       setPreview(null); setMaskUrl(null);
       if (tool.startsWith('mask-')) setTool('select');
       await refresh(api, Boolean(next.imagesChanged), next, undefined, true);
-    });
-  };
-  const changeLayer = (id: string, patch: LayerPatch) => {
-    if (!api || !document || busy || running || regionGesture) return;
-    void action(async () => {
-      await flushEdits();
-      setState(await api.post<State>(`/v1/layers/${encodeURIComponent(id)}`, { pageId: document.pageId, ...patch }));
-      setPreview(null); setMaskUrl(null);
-      if (tool.startsWith('mask-')) setTool('select');
     });
   };
   const moveReadingOrder = (delta: number) => { if (api && document && activeText) void action(async () => { const ids = [...document.readingOrder]; const index = ids.indexOf(activeText.id); const destination = index + delta; if (destination < 0 || destination >= ids.length) return; [ids[index], ids[destination]] = [ids[destination], ids[index]]; await api.post('/v1/reading-order', { ids }); await refresh(api); }); };
@@ -853,17 +847,6 @@ export default function App() {
   const canClean = canPrepareClean && validTextPreview && Boolean(preview ? preview.maskPixels : cleanTarget);
   const canCleanSelected = canClean && (detectionMode === 'bubble' ||
     showTextClean && showsWorkingArtwork && (!preview || preview.textRegionId === activeText?.id));
-  const healingArea = tool === 'manual' && manualRect ? { rect: manualRect }
-    : tool !== 'manual' && selected.size === 1 && active && !active.excluded ? { bubbleId: active.id } : null;
-  const canStartHealing = Boolean(api && document && healingArea && !composition.artwork_locked && !busy && !jobActive && !regionGesture && !textEditor);
-  const prepareHealing = () => {
-    if (!api || !document || !healingArea || !canStartHealing) return;
-    void action(async () => {
-      await flushEdits();
-      setPreview(await api.post<Preview>('/v1/healing/preview', { pageId: document.pageId, ...healingArea }));
-      setMaskUrl(null); setShowMask(true); setTool('mask-add');
-    });
-  };
   const stepHistory = (direction: 'undo' | 'redo') => {
     if (!api || !(direction === 'undo' ? document?.canUndo : document?.canRedo) || busy || running) return;
     void action(async () => {
@@ -879,15 +862,15 @@ export default function App() {
   const activateTool = (next: Tool) => {
     if (((next === 'manual' || next === 'text') && (!document || !api || busy || running)) || (next.startsWith('mask-') && (!preview || busy || running)) || (next === 'mask-add' && preview?.textRegionId)) return;
     setTool(next);
-    if (next === 'manual' || next === 'text') { setPreview(null); setMaskUrl(null); setDockTab(next === 'text' ? 'Style' : 'Script'); setRightCollapsed(false); setInspector('Text'); }
+    if (next === 'manual' || next === 'text') { setPreview(null); setMaskUrl(null); setRightCollapsed(false); }
   };
   const selectFromScript = (id: string, multi: boolean) => {
     setActiveLayer('bubble');
     setSelectedDialogueId(null); typography.select(null); setText(''); setNewDialogue(''); selectBubble(id, multi);
     const region = document?.textRegions.find(item => item.bubbleId === id);
     if (!multi) setSelectedTextIds(region ? new Set([region.id]) : new Set());
-    setActiveTextId(region?.id ?? null); setInspector(region ? 'Text' : 'Review');
-    setDockTab('Script'); setRightCollapsed(false);
+    setActiveTextId(region?.id ?? null);
+    setRightCollapsed(false);
   };
   const selectTextRegion = (id: string) => {
     setActiveLayer('source');
@@ -895,7 +878,7 @@ export default function App() {
     if (!region) return;
     setSelectedDialogueId(null); typography.select(null); setActiveTextId(id); setSelectedTextIds(new Set([id])); setSelected(new Set(region.bubbleId ? [region.bubbleId] : []));
     setPreview(null); setMaskUrl(null); setManualRect(null); setTool('select');
-    setInspector('Text'); setDockTab('Script'); setRightCollapsed(false);
+    setRightCollapsed(false);
   };
   const selectTextMulti = (id: string, multi: boolean) => {
     if (!multi) { selectTextRegion(id); return; }
@@ -916,7 +899,7 @@ export default function App() {
     setSelectedDialogueId(id); typography.select(id);
     setActiveTextId(dialogue?.source_region_id ?? (sources.length === 1 ? sources[0].id : null));
     setSelected(new Set(dialogue?.bubble_id ? [dialogue.bubble_id] : [])); setText(''); setPreview(null); setMaskUrl(null); setManualRect(null);
-    setTool('select'); setDockTab('Style'); setRightCollapsed(false);
+    setTool('select'); setRightCollapsed(false);
   };
   const editDialogue = (id: string) => { selectDialogue(id); requestAnimationFrame(() => window.document.getElementById('typography-text')?.focus()); };
   const createDialogue = (rect?: RegionRect, value = '') => {
@@ -930,6 +913,63 @@ export default function App() {
       const created = result.document?.dialogues.find(text => !document.dialogues?.some(old => old.id === text.id));
       setState(result); if (created) editDialogue(created.id);
     });
+  };
+  const ensuringDialogueRef = useRef<{ key: string; promise: Promise<Dialogue | null> } | null>(null);
+  const ensureDialogueForSelection = (
+    initialPatch: Partial<Dialogue>,
+    consumeQueuedPatch?: () => Partial<Dialogue> | null,
+  ): Promise<Dialogue | null> => {
+    if (!api || !document || running) return Promise.resolve(null);
+    const targetPageId = document.pageId;
+    const region = manualRect ? null : activeText;
+    const bubble = manualRect ? null : (active ?? (region?.bubbleId ? document.bubbles.find(b => b.id === region.bubbleId) ?? null : null));
+    const anchorKey = `${targetPageId}:${manualRect ? manualRect.join(',') : (region?.id ?? bubble?.id ?? 'free')}`;
+    if (ensuringDialogueRef.current?.key === anchorKey) {
+      return ensuringDialogueRef.current.promise;
+    }
+    const area = manualRect ?? region?.rect ?? bubble?.rect ?? [
+      Math.max(0, Math.floor((document.width - 240) / 2)),
+      Math.max(0, Math.floor((document.height - 160) / 2)),
+      Math.min(240, document.width),
+      Math.min(160, document.height),
+    ];
+    const requestPromise = (async (): Promise<Dialogue | null> => {
+      try {
+        const result = await api.post<State>('/v1/dialogues', {
+          x: area[0],
+          y: area[1],
+          width: area[2],
+          height: area[3],
+          text: typeof initialPatch.text === 'string' ? initialPatch.text : '',
+          source_region_id: region?.id ?? null,
+          bubble_id: bubble?.id ?? region?.bubbleId ?? null,
+        });
+        const existingIds = new Set(document.dialogues.map(item => item.id));
+        const created = result.document?.dialogues.find(item => !existingIds.has(item.id)) ?? null;
+        if (result.document && result.document.pageId === targetPageId) {
+          const remainingPatch = consumeQueuedPatch?.();
+          typography.configure(api, result.document, { state: setState, dirty: setTypographyDirty, error: reportError });
+          if (created) {
+            typography.select(created.id);
+            if (remainingPatch && Object.keys(remainingPatch).length > 0) {
+              typography.edit(created.id, remainingPatch);
+            }
+            setSelectedDialogueId(created.id);
+          }
+        }
+        setState(previous => (previous.document?.pageId === targetPageId ? { ...result, job: previous.job } : previous));
+        return created;
+      } catch (reason) {
+        reportError(reason);
+        return null;
+      } finally {
+        if (ensuringDialogueRef.current?.key === anchorKey) {
+          ensuringDialogueRef.current = null;
+        }
+      }
+    })();
+    ensuringDialogueRef.current = { key: anchorKey, promise: requestPromise };
+    return requestPromise;
   };
   const deleteDialogue = (id: string) => { if (api) void action(async () => { await flushEdits(); setState(await api.post<State>(`/v1/dialogues/${encodeURIComponent(id)}/delete`)); setSelectedDialogueId(null); }); };
 
@@ -1206,8 +1246,6 @@ export default function App() {
           setSelectedDialogueId(linkedDlg?.id ?? null);
           typography.select(linkedDlg?.id ?? null);
         }
-        setInspector('Text');
-        setDockTab('Script');
         setRightCollapsed(false);
         requestAnimationFrame(() => window.document.getElementById('typography-text')?.focus());
       }
@@ -1268,17 +1306,124 @@ export default function App() {
     boxOpsNode,
   };
 
-  const bubbleHeaderNode = active && currentBubbleNumber !== null ? (
-    <div className="bubble-header-bar">
-      <span className="bubble-header-badge">#{String(currentBubbleNumber).padStart(2, '0')}</span>
-      <span className={`bubble-header-status ${currentBubbleStatus}`}>{currentBubbleStatus}</span>
-      <div className="bubble-header-nav">
-        <button type="button" aria-label="Previous bubble (Shift+Tab)" title="Previous bubble (Shift+Tab)" onClick={() => cycleBubble(-1)}>‹</button>
-        <button type="button" aria-label="Next bubble (Tab)" title="Next bubble (Tab)" onClick={() => cycleBubble(1)}>›</button>
-        <button type="button" aria-label="Sort RTL reading order" title="Sort bounding boxes into Manga RTL reading order" disabled={!api || busy || running || activeOrderIds.length < 2} onClick={() => void sortRtlNow()}>⇅</button>
+  const bubbleHeaderNode = (
+    <div className="bubble-header-stack flex flex-col gap-1.5">
+      {active && currentBubbleNumber !== null && (
+        <div className="bubble-header-bar">
+          <span className="bubble-header-badge">Bubble #{String(currentBubbleNumber).padStart(2, '0')}</span>
+          <span className={`bubble-header-status ${currentBubbleStatus}`}>{currentBubbleStatus}</span>
+          <div className="bubble-header-nav">
+            <button type="button" aria-label="Previous bubble (Shift+Tab)" title="Previous bubble (Shift+Tab)" onClick={() => cycleBubble(-1)}>‹</button>
+            <button type="button" aria-label="Next bubble (Tab)" title="Next bubble (Tab)" onClick={() => cycleBubble(1)}>›</button>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          className="text-command"
+          style={{ fontSize: 11, padding: '3px 7px' }}
+          disabled={!api || busy || running || activeOrderIds.length < 2}
+          onClick={() => void sortRtlNow()}
+          title="Sort bounding boxes into Manga RTL reading order"
+        >
+          <ArrowUpDown size={11} /> Sort RTL
+        </button>
+        <button
+          type="button"
+          className="text-command"
+          style={{ fontSize: 11, padding: '3px 7px' }}
+          disabled={!api || !document || busy || running}
+          onClick={() => createDialogue()}
+          title="Add a new editable dialogue text box"
+        >
+          <Plus size={11} /> New Box
+        </button>
+        {canMergeBoxes && (
+          <button
+            type="button"
+            className="text-command"
+            style={{ fontSize: 11, padding: '3px 7px' }}
+            disabled={!api || busy || running}
+            onClick={() => void mergeSelectedBoxes()}
+            title="Merge selected boxes (M)"
+          >
+            <Combine size={11} /> Merge (M)
+          </button>
+        )}
+        {(active || activeText || activeDialogue) && (
+          <button
+            type="button"
+            className="text-command"
+            style={{ fontSize: 11, padding: '3px 7px', color: '#FCA5A5', borderColor: 'rgba(239,68,68,0.35)' }}
+            disabled={!api || busy || running}
+            onClick={() => {
+              if (activeDialogue && !active && !activeText) deleteDialogue(activeDialogue.id);
+              else if (detectionMode === 'text' && activeText) deleteTextRegion(activeText.id);
+              else if (active) deleteActiveBubble();
+            }}
+            title="Delete selected box (Del)"
+          >
+            <Trash2 size={11} /> Delete
+          </button>
+        )}
       </div>
     </div>
-  ) : null;
+  );
+
+  const spotBrushControlsNode = (
+    <div className="spot-brush-section flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">Spot Clean &amp; Re-Clean</span>
+        <span className="text-[10px] text-[#6B7280] tabular-nums">{brushRadius} px</span>
+      </div>
+      <div className="control-pair">
+        <button
+          type="button"
+          className={`studio-action flex items-center justify-center gap-1.5 ${tool === 'heal-brush' ? 'primary' : ''}`}
+          aria-pressed={tool === 'heal-brush'}
+          disabled={!api || !document || busy || running}
+          onClick={() => {
+            setHealingMode('ai-brush');
+            activateTool(tool === 'heal-brush' ? 'select' : 'heal-brush');
+          }}
+          title="Paint over stray text or artifacts to inpaint cleanly (Shortcut: B)"
+        >
+          <Paintbrush size={12} /> Spot Brush (B)
+        </button>
+        <button
+          type="button"
+          className="studio-action flex items-center justify-center gap-1.5"
+          disabled={!canCleanSelected || busy || running}
+          onClick={clean}
+          title={showTextClean && textCleanGuidance ? textCleanGuidance : 'Re-run inpainting inside the selected region'}
+        >
+          <RotateCcw size={12} /> Re-Clean
+        </button>
+      </div>
+      <label className="flex flex-col gap-1 text-[11px] text-[#8A909E] m-0">
+        <span>Brush Size: <strong className="text-[#D0D5DD] font-semibold tabular-nums">{brushRadius}px</strong></span>
+        <input
+          type="range"
+          aria-label="Spot brush size"
+          min={4}
+          max={80}
+          value={brushRadius}
+          disabled={!api || !document || busy || running}
+          onChange={event => setBrushRadius(Number(event.target.value))}
+          className="w-full accent-[#E11D48] cursor-pointer"
+        />
+      </label>
+      {preview && (
+        <div className="flex flex-col gap-1 pt-1 border-t border-[#222633]">
+          <p className="text-[11px] text-[#8A909E] m-0">Inspect the mask before confirming cleaning.</p>
+          {Array.isArray(preview.analysis.warnings) && preview.analysis.warnings.map((warning, i) => (
+            <p className="warning-note m-0" key={i}>{String(warning)}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   const commitBubbleRect = async (id: string, rect: RegionRect) => {
     if (!api || busy || running) throw new Error('Wait until the editor is ready.');
     setBusy(true); setPreview(null); setMaskUrl(null);
@@ -1302,16 +1447,16 @@ export default function App() {
       const next = textEditor.id ? await api.post<State>(`/v1/text-regions/${encodeURIComponent(textEditor.id)}`, { text: value }) : await api.post<State>('/v1/text-regions', { rect: textEditor.rect, text: value, bubbleId: null });
       setState(next); setTextEditor(null); setTool('select'); setManualRect(null);
       const id = textEditor.id ?? next.document?.textRegions.find(region => !previousIds.has(region.id))?.id ?? null;
-      setActiveTextId(id); setInspector('Text'); setDockTab('Script'); setRightCollapsed(false);
+      setActiveTextId(id); setRightCollapsed(false);
     } catch (reason) { reportError(reason); setTextEditorError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   };
   const preparePreview = () => { if (api && canPreview) void action(async () => {
-    setRightCollapsed(false); setDockTab('Script');
+    setRightCollapsed(false);
     await flushEdits();
     const result = await requestSelectionPreview(api);
     const url = await api.image('preview-overlay');
-    setPreview(result); setMaskUrl(url); setShowMask(true); setInspector('Cleaning');
+    setPreview(result); setMaskUrl(url); setShowMask(true);
   }); };
   const activeJob = jobActive ? state.job : null;
   const operationMessage = activeJob?.message || operation;
@@ -1325,8 +1470,8 @@ export default function App() {
   };
 
   return <TooltipProvider delayDuration={350}><div className={`app density-${density.toLowerCase()}`}>
-    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.mangaclean" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
-    <input ref={folderInput} className="visually-hidden" type="file" multiple {...{webkitdirectory:''}} onChange={event=>{const images=[...event.target.files ?? []].filter(file=>/\.(png|jpe?g)$/i.test(file.name)); if (images.length) onFiles(images); else setError('No PNG or JPEG images were found in that folder.'); event.target.value='';}} />
+    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.mangaclean" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
+    <input ref={folderInput} className="visually-hidden" type="file" multiple {...{webkitdirectory:''}} onChange={event=>{const images=[...event.target.files ?? []].filter(file=>/\.(png|jpe?g|webp)$/i.test(file.name)); if (images.length) onFiles(images); else setError('No PNG, JPEG, or WEBP images were found in that folder.'); event.target.value='';}} />
     {activeView === 'home' ? (
       <AtelierHomeScreen
         currentProject={displayDocument}
@@ -1406,7 +1551,7 @@ export default function App() {
           processing={jobActive}
           document={displayDocument}
           busy={busy || running || regionGesture || Boolean(textEditor)}
-      tools={document && <ToolRail tool={tool} onTool={activateTool} ready={Boolean(api)} hasPreview={Boolean(preview && !preview.textRegionId)} busy={busy || running || regionGesture || Boolean(textEditor)} canPreview={canPreview} cleanHint={headerCleanHint} onPreview={preparePreview} onHealing={()=>{setDockTab('Healing');setRightCollapsed(false);setHealingMode('ai-brush');setTool('heal-brush');}} />}
+      tools={document && <ToolRail tool={tool} onTool={activateTool} ready={Boolean(api)} hasPreview={Boolean(preview && !preview.textRegionId)} busy={busy || running || regionGesture || Boolean(textEditor)} canPreview={canPreview} cleanHint={headerCleanHint} onPreview={preparePreview} onHealing={() => { setRightCollapsed(false); setHealingMode('ai-brush'); setTool('heal-brush'); }} />}
       onOpen={choose} onOpenFolder={chooseFolder} onSave={() => download('project')} onExport={() => { void flushEdits().finally(() => setExportOpen(true)); }} onUndo={undo} onRedo={redo} onSettings={() => setSettings(true)}
       onTranslate={api && document && !pendingPageId ? translate : undefined} onProcess={()=>scan()}
       onToggleAll={()=>setDetectAll(value=>!value)} detectAll={detectAll && pageCount > 1}
@@ -1429,102 +1574,65 @@ export default function App() {
       <div className="canvas-column">
         {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
         {error && <div className="error-banner" role="alert"><CircleHelp size={17} /><div><span>{error}</span>{exportIssues && <><p>Halaman {exportIssues.pageNumber}: {exportIssues.pageName}. Proyek tetap dapat disimpan.</p><ul style={{ maxHeight: 160, overflowY: 'auto' }}>{exportIssues.issues.map(issue => <li key={issue.dialogueId}><strong>{issue.dialogueLabel}</strong> · {issue.candidateNumber ? `Candidate ${String(issue.candidateNumber).padStart(2, '0')}` : 'Tanpa kandidat terhubung'}<br />{issue.reason}<br />Requested: {issue.requestedFamily} / {issue.requestedWeight} / {issue.requestedSize}px · Actual: {issue.resolvedFamily ?? 'tidak tersedia'} / {issue.resolvedWeight ?? '—'} / {issue.resolvedSize ?? '—'}px<br /><small>Dialogue ID: {issue.dialogueId} · Bubble ID: {issue.bubbleId ?? '—'}</small><br /><button disabled={busy || running || document?.pageId !== exportIssues.pageId || !document?.dialogues.some(text => text.id === issue.dialogueId)} onClick={() => { const text = document?.dialogues.find(text => text.id === issue.dialogueId); if (!text || document?.pageId !== exportIssues.pageId) return; selectDialogue(text.id); setShowTypography(true); setShowSelection(true); viewport.update({ pan: { x: text.x + text.width / 2 - document.width / 2, y: text.y + text.height / 2 - document.height / 2 } }); }}>Pilih dan perbaiki Dialogue</button></li>)}</ul></>}</div>{!api && !exportIssues && <button disabled={busy} onClick={reconnect}>Reconnect</button>}<button aria-label="Dismiss error" onClick={() => { setError(''); setExportIssues(null); }}><X size={16} /></button></div>}
-        {document ? <QolCanvasContext.Provider value={qolContextValue}><CanvasWorkspace bubbleStatuses={bubbleStatuses} detectionMode={detectionMode} showRulers={showRulers} activeLayer={cachedPreview ? null : activeLayer} typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }} interaction={interaction} editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor} showRegions={showRegions} showSelection={!cachedPreview && showSelection} onEditText={editTextRegion} onDeselect={() => { setActiveLayer(null);setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }} onCommitBubble={commitBubbleRect} onCommitRegion={commitRegionRect} onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }} controller={viewport} original={cachedPreview?.original ?? original} working={cachedPreview?.working ?? working} containers={containers} mask={cachedPreview ? null : mask} width={cachedPreview ? pendingPage!.width : document.width} height={cachedPreview ? pendingPage!.height : document.height} name={cachedPreview ? pendingPage!.name : document.sourceName} bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble=>!bubble.excluded)} textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions} selected={cachedPreview ? emptySelection : selected} selectedTextId={cachedPreview ? null : activeTextId} tool={pendingPageId ? 'select' : tool} brushRadius={brushRadius} showBoxes={showBoxes} showMask={!cachedPreview && showMask} showOriginal={showOriginal} showWorking={showWorking} layerOpacity={layerOpacity} eyedropperActive={eyedropperActive} pureColor={pureColor} onBrushRadiusChange={setBrushRadius} onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }} onBubble={selectFromScript} onRect={handleRectComplete} onBrush={editMask} onText={selectTextRegion} /></QolCanvasContext.Provider> : <div className="empty-workspace"><div className="empty-content"><div className="empty-icon"><MangaCleanLogo size={32} /></div><h1>Open a page to get started</h1><p>Press Ctrl+O, or choose a chapter folder.</p><div className="empty-actions"><button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button><button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button></div><span className="empty-hint">PNG, JPEG, or .mangaclean · Processing stays on this computer</span></div></div>}
+        {document ? <QolCanvasContext.Provider value={qolContextValue}><CanvasWorkspace bubbleStatuses={bubbleStatuses} detectionMode={detectionMode} showRulers={showRulers} activeLayer={cachedPreview ? null : activeLayer} pcdStage={pcdStage} onPcdStage={stage => { setPcdStage(stage); if (stage !== 'mask' && !preview) setShowMask(false); }} typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }} interaction={interaction} editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor} showRegions={showRegions} showSelection={!cachedPreview && showSelection} onEditText={editTextRegion} onDeselect={() => { setActiveLayer(null);setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }} onCommitBubble={commitBubbleRect} onCommitRegion={commitRegionRect} onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }} controller={viewport} original={cachedPreview?.original ?? original} working={cachedPreview?.working ?? working} containers={containers} mask={cachedPreview ? null : mask} width={cachedPreview ? pendingPage!.width : document.width} height={cachedPreview ? pendingPage!.height : document.height} name={cachedPreview ? pendingPage!.name : document.sourceName} bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble=>!bubble.excluded)} textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions} selected={cachedPreview ? emptySelection : selected} selectedTextId={cachedPreview ? null : activeTextId} tool={pendingPageId ? 'select' : tool} brushRadius={brushRadius} showBoxes={showBoxes} showMask={!cachedPreview && showMask} showOriginal={showOriginal} showWorking={showWorking} layerOpacity={layerOpacity} eyedropperActive={eyedropperActive} pureColor={pureColor} onBrushRadiusChange={setBrushRadius} onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }} onBubble={selectFromScript} onRect={handleRectComplete} onBrush={editMask} onText={selectTextRegion} /></QolCanvasContext.Provider> : <div className="empty-workspace"><div className="empty-content"><div className="empty-icon"><MangaCleanLogo size={32} /></div><h1>Open a page to get started</h1><p>Press Ctrl+O, or choose a chapter folder.</p><div className="empty-actions"><button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button><button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button></div><span className="empty-hint">PNG, JPEG, WEBP, or .mangaclean · Processing stays on this computer</span></div></div>}
       </div>
-      {document && !rightCollapsed && <div className="right-dock-container" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}><InspectorDock cardTypography={bubble => <TypographyCardControls session={typography} dialogues={document?.dialogues ?? []} bubbleId={bubble.id} selected={selectedDialogueId} disabled={!api || !document || busy || running || regionGesture || Boolean(textEditor)} onTarget={id => { setSelectedDialogueId(id); typography.select(id); setActiveTextId(null); }} />} document={document} selected={selected} onSelect={selectFromScript} tab={dockTab} onTab={setDockTab} onCollapse={() => setRightCollapsed(true)} layerControls={<LayersPanel
-        composition={composition}
-        showOriginal={showOriginal}
-        onShowOriginal={setShowOriginal}
-        showWorking={showWorking}
-        onShowWorking={setShowWorking}
-        showTypography={showTypography}
-        onShowTypography={setShowTypography}
-        showRegions={showRegions}
-        onShowRegions={setShowRegions}
-        showSelection={showSelection}
-        onShowSelection={setShowSelection}
-        showBoxes={showBoxes}
-        onShowBoxes={setShowBoxes}
-        showMask={showMask}
-        onShowMask={setShowMask}
-        hasMask={Boolean(maskUrl)}
-        opacity={layerOpacity}
-        onOpacityChange={(layer, value) => setLayerOpacity(prev => ({ ...prev, [layer]: value }))}
-        onChangeComposition={changeComposition}
-        viewport={viewport}
-        disabled={!api || busy || running || regionGesture}
-        typographyLayerList={<TypographyLayerList session={typography} dialogues={document?.dialogues ?? []} selected={selectedDialogueId} onSelect={selectDialogue} onLayer={changeLayer} disabled={!api || busy || running || regionGesture} />}
-      />} healingControls={<HealingPanel
-        mode={healingMode}
-        onSelectMode={selectHealingMode}
-        brushRadius={brushRadius}
-        onBrushRadiusChange={setBrushRadius}
-        dilation={healingDilation}
-        onDilationChange={setHealingDilation}
-        contextPadding={healingContextPadding}
-        onContextPaddingChange={setHealingContextPadding}
-        method={method}
-        onMethodChange={setMethod}
-        autoHealOnRelease={autoHealOnRelease}
-        onAutoHealChange={setAutoHealOnRelease}
-        pureColor={pureColor}
-        onPureColorChange={setPureColor}
-        eyedropperActive={eyedropperActive}
-        onToggleEyedropper={() => setEyedropperActive(prev => !prev)}
-        hasPreview={Boolean(preview)}
-        maskPixels={preview?.maskPixels ?? 0}
-        manualRect={manualRect}
-        canStartHealing={canStartHealing}
-        canClean={canClean}
-        canUndo={Boolean(document.canUndo)}
-        busy={busy || running}
-        artworkLocked={Boolean(composition.artwork_locked)}
-        onStartEmptyMask={prepareHealing}
-        onApplyRepair={clean}
-        onDiscardMask={() => { setPreview(null); setMaskUrl(null); setShowMask(false); setTool(manualRect ? 'manual' : 'select'); }}
-        onUndo={undo}
-        patches={healingPatches[document.pageId] ?? []}
-        viewport={viewport}
-      />} imageControls={<ImageAdjustments key={document.pageId} settings={composition} disabled={!api || busy || running || regionGesture || Boolean(composition.artwork_locked)} onChange={changeComposition} />}>
+      {document && !rightCollapsed && <div className="right-dock-container" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}><InspectorDock document={document} selected={selected} onSelect={selectFromScript} tab="Script" onTab={() => {}} onCollapse={() => setRightCollapsed(true)}>
         <section className="selection-properties" aria-label="Selected object properties">
           {active || activeText || activeDialogue || manualRect ? <>
             <div className="selection-title">
               <h2>{detectionMode === 'text' && activeLayer === 'source' ? (activeText ? `Text ${activeText.id.slice(0, 4)}` : 'Text region') : active ? `Bubble ${String(document!.bubbles.indexOf(active)+1).padStart(2,'0')}` : activeDialogue ? 'Dialogue' : 'Text region'}</h2>
               <div className="selection-actions">
-                {detectionMode === 'text' && activeText && (
-                  <button type="button" className="delete-action-btn" disabled={busy || running} onClick={() => deleteTextRegion()} title="Hapus text region ini (Del / Backspace)">
-                    <Trash2 size={12} />
-                    <span>Hapus</span>
-                  </button>
-                )}
-                {active && (
-                  <button type="button" className="delete-action-btn" disabled={busy || running} onClick={deleteActiveBubble} title="Hapus bubble ini (Del / Backspace)">
-                    <Trash2 size={12} />
-                    <span>Hapus</span>
-                  </button>
-                )}
                 {detectionMode === 'bubble' && active && <button disabled={busy || running} onClick={excludeCandidate} title="Exclude candidate from processing">Exclude</button>}
               </div>
             </div>
             {tool === 'manual' && manualRect && <button disabled={!api || busy || jobActive} onClick={addManualBubble}>Add manual bubble region</button>}
             {active?.manualRegion && <button disabled={!api || busy || jobActive || active.hasAppliedMask} title={active.hasAppliedMask ? 'Undo cleaning before deleting this region' : 'Keep linked text and artwork'} onClick={deleteManualBubble}>Delete manual bubble region</button>}
             {document && <>{linkedDialogues.length > 1 && <TypographyLayerList session={typography} dialogues={linkedDialogues} selected={activeDialogue?.id ?? null} onSelect={selectDialogue} />}
-              <TypographyControls api={api} session={typography} selected={activeDialogue} disabled={!api || busy || running || regionGesture} onCreate={() => createDialogue()} onDelete={deleteDialogue} bubbleHeader={bubbleHeaderNode} onApprove={approveAndAdvance} boxBounds={selectedBoxBounds} onExpandBox={() => void expandSelectedBox()} expandBusy={expandBusy} sourceControls={<>
-              <div className="source-field-container"><label htmlFor="source-ocr-text">Original (Source)</label><textarea id="source-ocr-text" aria-label="Source transcription" value={activeText ? manualDraft : text} onFocus={()=>{sourceFocused.current=true;}} onBlur={()=>{sourceFocused.current=false;saveSource();}} onChange={event => { unapproveActiveBubble(); if (activeText) setManualDraft(event.target.value); else setText(event.target.value); }} disabled={busy || running} placeholder="Original transcription..." /></div>
-              {!activeDialogue && <div className="translation-field-container"><div className="field-header-row"><label htmlFor="typography-text">Translation</label><span className="char-counter">{newDialogue.length} chars</span></div><textarea id="typography-text" aria-label="New Indonesian dialogue" value={newDialogue} onChange={event=>{ unapproveActiveBubble(); setNewDialogue(event.target.value); }} onBlur={()=>{if(newDialogue.trim())createDialogue(undefined,newDialogue);}} disabled={busy || running} placeholder="Enter Indonesian dialogue..."/></div>}
-              </>} sourceOptions={<>
-              <details><summary>Source options</summary>
-                {detectionMode === 'text' && activeText && <button disabled={!api || busy || jobActive} onClick={() => translate('text')}>Translate this text</button>}
-                {detectionMode === 'bubble' && active && <button disabled={!api || busy || jobActive} onClick={() => translate('bubble')}>Translate this bubble</button>}
-                {activeText && <button disabled={busy || jobActive} onClick={()=>api && void action(async()=>{await flushEdits();const job=await api.post<Job>(`/v1/text-regions/${activeText.id}/ocr`,{device:'cpu',language:'auto'});setState(previous=>({...previous,job}));})}>Retry text recognition for this region</button>}
-                {activeText && <><label>Source bounds<input value={cropDraft} onChange={e => setCropDraft(e.target.value)} /></label><label>Reading direction<select value={directionDraft} onChange={e => setDirectionDraft(e.target.value)}><option value="unspecified">Unspecified</option><option value="vertical">Vertical</option><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label><button onClick={() => api && void action(async () => { const parts=cropDraft.split(',').map(v => v.trim()); if(parts.length!==4 || parts.some(v => !/^\d+$/.test(v))) throw new Error('Enter four integer coordinates.'); setState(await api.post<State>(`/v1/text-regions/${activeText.id}`,{rect:parts.map(Number),direction:directionDraft})); setPreview(null);setMaskUrl(null); })}>Apply source bounds</button><button disabled={busy || running} onClick={() => moveReadingOrder(-1)}>Read earlier</button><button disabled={busy || running} onClick={() => moveReadingOrder(1)}>Read later</button><label>Raw OCR original<textarea readOnly value={activeText.ocr?.raw_text ?? ''}/></label></>}
-              </details></>} /></>}
-            {(detectionMode === 'bubble' || showTextClean) && <section><h3>{showTextClean ? 'Text Cleaning' : 'Bubble / Cleaning'}</h3><button disabled={!canPreview} title={showTextClean && textCleanGuidance ? textCleanGuidance : undefined} onClick={preparePreview}>Preview Mask</button><button disabled={!canCleanSelected} title={showTextClean && textCleanGuidance ? textCleanGuidance : undefined} onClick={clean}>Clean Selected</button>
-              {showTextClean && textCleanGuidance && <p>{textCleanGuidance}</p>}
-              <label>Method<select value={method} onChange={event => setMethod(event.target.value)}><option>Auto / Recommended</option><option>Telea Inpainting</option><option>White Bubble Clean</option></select></label>
-              {preview && <><p>Inspect the mask before confirming cleaning.</p>{!preview.textRegionId && <button onClick={() => activateTool('mask-add')}>Correct mask</button>}<button onClick={() => activateTool('mask-erase')}>Erase from mask</button><label>Brush radius<input type="range" min="1" max="40" value={brushRadius} onChange={event => setBrushRadius(Number(event.target.value))} /></label>{Array.isArray(preview.analysis.warnings) && preview.analysis.warnings.map((warning, i) => <p className="warning-note" key={i}>{String(warning)}</p>)}</>}
-            </section>}
-          </> : <><p>Select a bubble or dialogue on the canvas.</p><TypographyControls api={api} session={typography} selected={null} disabled={true} onCreate={() => createDialogue()} onDelete={deleteDialogue} sourceControls={null} /></>}
+              <TypographyControls
+                api={api}
+                session={typography}
+                selected={activeDialogue}
+                disabled={!api || busy || running || regionGesture}
+                onCreate={() => createDialogue()}
+                onDelete={deleteDialogue}
+                bubbleHeader={bubbleHeaderNode}
+                onApprove={approveAndAdvance}
+                boxBounds={selectedBoxBounds}
+                onExpandBox={() => void expandSelectedBox()}
+                expandBusy={expandBusy}
+                canDraftEmptyBubble={Boolean((selected.size === 1 || activeText || manualRect) && !activeDialogue && api)}
+                draftAnchorKey={active?.id ?? activeText?.id ?? (manualRect ? manualRect.join(',') : null)}
+                onEnsureDialogue={ensureDialogueForSelection}
+                spotBrushControls={spotBrushControlsNode}
+                sourceControls={(activeText || active) ? (
+                  <div className="source-field-container">
+                    <label htmlFor="source-ocr-text">Original OCR (Source)</label>
+                    <textarea id="source-ocr-text" aria-label="Source transcription" value={activeText ? manualDraft : text} onFocus={()=>{sourceFocused.current=true;}} onBlur={()=>{sourceFocused.current=false;saveSource();}} onChange={event => { unapproveActiveBubble(); if (activeText) setManualDraft(event.target.value); else setText(event.target.value); }} disabled={busy || running} placeholder="Source Japanese / Korean / English text..." />
+                  </div>
+                ) : null}
+                sourceOptions={<>
+                  <details><summary>Source &amp; Box Options</summary>
+                    {detectionMode === 'text' && activeText && <button disabled={!api || busy || jobActive} onClick={() => translate('text')}>Translate this text</button>}
+                    {detectionMode === 'bubble' && active && <button disabled={!api || busy || jobActive} onClick={() => translate('bubble')}>Translate this bubble</button>}
+                    {activeText && <button disabled={busy || jobActive} onClick={()=>api && void action(async()=>{await flushEdits();const job=await api.post<Job>(`/v1/text-regions/${activeText.id}/ocr`,{device:'cpu',language:'auto'});setState(previous=>({...previous,job}));})}>Retry OCR for this region</button>}
+                    {activeText && <><label>Source bounds<input value={cropDraft} onChange={e => setCropDraft(e.target.value)} /></label><label>Reading direction<select value={directionDraft} onChange={e => setDirectionDraft(e.target.value)}><option value="unspecified">Unspecified</option><option value="vertical">Vertical</option><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label><button onClick={() => api && void action(async () => { const parts=cropDraft.split(',').map(v => v.trim()); if(parts.length!==4 || parts.some(v => !/^\d+$/.test(v))) throw new Error('Enter four integer coordinates.'); setState(await api.post<State>(`/v1/text-regions/${activeText.id}`,{rect:parts.map(Number),direction:directionDraft})); setPreview(null);setMaskUrl(null); })}>Apply source bounds</button><button disabled={busy || running} onClick={() => moveReadingOrder(-1)}>Read earlier</button><button disabled={busy || running} onClick={() => moveReadingOrder(1)}>Read later</button><label>Raw OCR original<textarea readOnly value={activeText.ocr?.raw_text ?? ''}/></label></>}
+                  </details>
+                </>}
+              /></>}
+          </> : <>
+            <p className="text-[11px] text-[#8A909E] m-0 mb-2">Click any cleaned bubble on the canvas to type text &amp; adjust styling.</p>
+            <TypographyControls
+              api={api}
+              session={typography}
+              selected={null}
+              disabled={true}
+              bubbleHeader={bubbleHeaderNode}
+              onCreate={() => createDialogue()}
+              onDelete={deleteDialogue}
+              sourceControls={null}
+              spotBrushControls={spotBrushControlsNode}
+            />
+          </>}
         </section>
       </InspectorDock><DockResizeHandle side="right" width={rightWidth} minimum={280} maximum={320} onResize={setRightWidth} /></div>}
     </main>
@@ -1533,29 +1641,19 @@ export default function App() {
     )}
     {operationMessage && <div className="operation-overlay"><div className="operation-card"><div className="operation-spinner" role="progressbar" /><p role="status">{operationMessage}</p><progress aria-label="Operation progress" max={1} value={activeJob && typeof activeJob.progress === 'number' && activeJob.progress > 0 ? Math.min(1, activeJob.progress) : operationProgress} />{activeJob && <button disabled={activeJob.cancelRequested} onClick={() => { if (api) void api.post(`/v1/jobs/${activeJob.id}/cancel`).catch(reportError); }}>{activeJob.cancelRequested ? 'Cancelling…' : 'Cancel'}</button>}</div></div>}
     {textEditor && <SourceTextDialog session={textEditor} busy={busy} error={textEditorError} onClose={() => { if (!busy) setTextEditor(null); }} onSave={value => void saveEditorText(value)} />}
-    {settings && <PreferencesDialog api={api} needsGeminiKey={settings === 'gemini-key'} onClose={() => setSettings(false)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setHealingDilation(nextSettings.inpainting.autoDilation); if (nextSettings.inpainting.defaultEngine === 'opencv') setMethod('Telea Inpainting'); else setMethod('Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(window.innerWidth < 1120); setRightCollapsed(false); setLeftWidth(220); setRightWidth(300); viewport.reset(); }} />}
-    {exportOpen && document && api && (() => {
-      const activeProjectRecord = activeProjectId ? loadRecentProjects().find(p => p.id === activeProjectId) : undefined;
-      const chapterPages = (state.chapter?.pages ?? [{ id: document.pageId, name: document.sourceName }]).map(p => ({ id: p.id, name: p.name }));
-      const approvedPageIds = Object.entries(approvedMap)
-        .filter(([, set]) => set && set.size > 0)
-        .map(([pageId]) => pageId);
-      return (
-        <ExportStudioModal
-          api={api}
-          document={document}
-          chapterPages={chapterPages}
-          approvedPageIds={approvedPageIds}
-          projectMeta={activeProjectRecord ? {
-            seriesTitle: activeProjectRecord.seriesTitle,
-            chapterNumber: String(activeProjectRecord.chapterNumber),
-            languagePair: `${activeProjectRecord.sourceLang} → ${activeProjectRecord.targetLang}`,
-            coverImage: activeProjectRecord.coverImage,
-          } : undefined}
-          onClose={() => setExportOpen(false)}
-          onSuccessNotice={notice => setSaveNotice(notice)}
-        />
-      );
-    })()}
+    {settings && <PreferencesDialog api={api} needsGeminiKey={settings === 'gemini-key'} onClose={() => setSettings(false)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setInpaintEngine(nextSettings.inpainting.defaultEngine); setHealingDilation(nextSettings.inpainting.autoDilation); setMethod(nextSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(false); setRightCollapsed(false); setLeftWidth(150); setRightWidth(300); viewport.reset(); }} />}
+    {exportOpen && document && api && (
+      <QuickExportDialog
+        onClose={() => setExportOpen(false)}
+        onExport={kind => { setExportOpen(false); download(kind); }}
+        width={document.width}
+        height={document.height}
+        busy={busy || running}
+        chapterCount={state.chapter?.pages.length ?? 1}
+        onExportZip={kind => { setExportOpen(false); exportChapterZip(kind); }}
+        onExportPages={state.chapter ? kind => { setExportOpen(false); exportChapterFolder(kind); } : undefined}
+        typographyNotice={<TypographyExportNotice session={typography} count={document.dialogues.filter(d => d.visible).length} />}
+      />
+    )}
   </div></TooltipProvider>;
 }

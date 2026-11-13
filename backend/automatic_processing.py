@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 
 
-def clean_page(m, check_cancel):
+def clean_page(m, check_cancel, *, method: str | None = None):
     """Clean eligible candidates once; caller holds the store lock and job guard."""
     store = m.store
     doc = store.require()
@@ -65,7 +65,7 @@ def clean_page(m, check_cancel):
         try:
             check_cancel()
             try:
-                response = m.apply_clean(m.CleanRequest(previewId=preview['id'], method=m.AUTO), check_cancel=check_cancel)
+                response = m.apply_clean(m.CleanRequest(previewId=preview['id'], method=method or m.AUTO), check_cancel=check_cancel)
             except (HTTPException, ValueError) as error:
                 reason = str(error.detail) if isinstance(error, HTTPException) else str(error)
                 summary['failure'] = reason[:300]

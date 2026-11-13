@@ -10,8 +10,10 @@ import cv2
 import numpy as np
 
 from backend import main
+from backend.workflow import ScanRequest, _resolve_inpaint_method
 from mangaclean.core.bubble_detector import Bubble
 from mangaclean.core.region_graph import RegionGraph
+from mangaclean.core.text_cleaning import NS, TELEA, restore_text
 from mangaclean.services.project_io import load_project, save_project
 
 
@@ -223,6 +225,60 @@ class AutomaticProcessingTests(unittest.TestCase):
             self.assertEqual(actual.review_decision, 'Needs Review')
             if expected.last_applied_mask is not None:
                 np.testing.assert_array_equal(actual.last_applied_mask, expected.last_applied_mask)
+
+
+class InpaintMethodForwardingTests(unittest.TestCase):
+    def setUp(self):
+        main.store.job = None
+        main.store.chapter = None
+        main.store.undo.clear()
+        main.store.redo.clear()
+        source = np.full((140, 200, 3), 245, np.uint8)
+        shape = np.zeros((100, 110), np.uint8)
+        cv2.ellipse(shape, (55, 50), (48, 43), 0, 0, 360, 255, -1)
+        source[20:120, 40:150][shape > 0] = 255
+        cv2.putText(source, 'HI', (75, 77), cv2.FONT_HERSHEY_SIMPLEX, .55, (10, 10, 10), 1)
+        interior = cv2.erode(shape, np.ones((7, 7), np.uint8))
+        self.bubble = Bubble((40, 20, 110, 100), interior, np.zeros_like(shape), id='b0', segmentation=shape)
+        self.source = source
+        main.store.document = main.Document(
+            source, source.copy(), 'inpaint.png', np.zeros(source.shape[:2], np.uint8),
+            bubbles=[self.bubble], region_graph=RegionGraph.for_legacy(source, 'inpaint.png'),
+        )
+
+    def tearDown(self):
+        main.store.job = None
+        main.store.document = None
+
+    def test_scan_request_forwards_telea_and_ns_restore_preserves_outside_pixels(self):
+        from time import monotonic, sleep
+        from fastapi.testclient import TestClient
+
+        req = ScanRequest(inpaint_method='telea')
+        self.assertEqual(_resolve_inpaint_method(req.inpaint_method), TELEA)
+
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        with patch('backend.workflow.clean_page', wraps=importlib.import_module('backend.automatic_processing').clean_page) as clean_spy:
+            res = client.post('/v1/process', headers=headers, json={
+                'inpaint_method': 'telea',
+                'output_mode': 'clean',
+                'skip_ocr': True,
+            })
+            self.assertEqual(res.status_code, 200, res.text)
+            deadline = monotonic() + 5
+            while main.store.job and main.store.job['status'] == 'running' and monotonic() < deadline:
+                sleep(0.01)
+            self.assertEqual(main.store.job['status'], 'done', main.store.job)
+            clean_spy.assert_called_once()
+            self.assertEqual(clean_spy.call_args.kwargs.get('method'), TELEA)
+
+        mask = np.zeros(self.source.shape[:2], np.uint8)
+        mask[60:82, 70:110] = 255
+        ns_res = restore_text(self.source, mask, method=NS, radius=2.0)
+        self.assertEqual(ns_res.method, NS)
+        self.assertGreater(ns_res.changed_pixels, 0)
+        self.assertEqual(ns_res.outside_changed_pixels, 0)
 
 
 if __name__ == '__main__':

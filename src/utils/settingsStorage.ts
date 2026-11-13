@@ -18,6 +18,7 @@ export interface AtelierSettings {
     presets: StylePreset[];
   };
   bubbleOcr: {
+    detectionModel: 'yolo_shima' | 'ogkalu';
     yoloConfidence: number;
     boxPadding: number;
     autoMergeOverlapping: boolean;
@@ -90,6 +91,7 @@ export const DEFAULT_ATELIER_SETTINGS: AtelierSettings = {
     presets: DEFAULT_PRESETS,
   },
   bubbleOcr: {
+    detectionModel: 'yolo_shima',
     yoloConfidence: 0.45,
     boxPadding: 4,
     autoMergeOverlapping: true,

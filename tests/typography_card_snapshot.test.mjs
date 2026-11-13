@@ -25,7 +25,18 @@ async function component(source) {
     useMemo:(factory,deps)=>{const h=active; if(!h.memo||deps.some((x,i)=>!Object.is(x,h.deps[i]))){h.memo=factory();h.deps=deps;}return h.memo;},
     useSyncExternalStore:(subscribe,get)=>{const h=active;h.get=get;if(!h.stop)h.stop=subscribe(()=>{h.callbacks++;const value=h.get();if(!Object.is(value,h.value)){h.updates++;h.render();}});h.value=get();return h.value;}
   });
-  const helpers=synthetic(['cardDialogue','fontSizePatch','readSizePresets'],{cardDialogue:(items,bubble,selected)=>{const linked=items.filter(x=>x.bubble_id===bubble);return linked.length===1?linked[0]:linked.find(x=>x.id===selected)??null;},fontSizePatch:()=>{},readSizePresets:()=>[]});
+  const helpers=synthetic(
+    ['autoFitFontSizePatch','cardDialogue','computeAutoFitFontSize','evaluateDialogueOverflow','fontSizePatch','manualFontSizePatch','readSizePresets'],
+    {
+      autoFitFontSizePatch:(t,size)=>({size}),
+      cardDialogue:(items,bubble,selected)=>{const linked=items.filter(x=>x.bubble_id===bubble);return linked.length===1?linked[0]:linked.find(x=>x.id===selected)??null;},
+      computeAutoFitFontSize:()=>({fontSize:16,lines:[],isOverflowing:false,totalTextHeight:0,maxWordWidth:0}),
+      evaluateDialogueOverflow:()=>({fontSize:16,lines:[],isOverflowing:false,totalTextHeight:0,maxWordWidth:0}),
+      fontSizePatch:()=>{},
+      manualFontSizePatch:(t,size)=>({size,auto_fit:false}),
+      readSizePresets:()=>[],
+    },
+  );
   const runtime=synthetic(['jsx','jsxs','Fragment'],{jsx,jsxs:jsx,Fragment:'fragment'});
   const overlay=synthetic(['TextRegionOverlay'],{TextRegionOverlay:()=>null});
   const browser=synthetic(['FontBrowser'],{FontBrowser:()=>null});

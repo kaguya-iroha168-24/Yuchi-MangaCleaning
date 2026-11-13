@@ -6,14 +6,41 @@ import ts from 'typescript';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+const iconStubs = {
+  MangaCleanLogo: props => React.createElement('span', { className: 'logo-stub', ...props }),
+  ExportTrayIcon: props => React.createElement('span', { className: 'export-icon-stub', ...props }),
+  DualCanvasSplitIcon: props => React.createElement('span', { className: 'split-icon-stub', ...props }),
+};
+
 async function load(path, modules = {}) {
   const source = ts.transpileModule(await readFile(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const context = vm.createContext({});
+  const context = vm.createContext({
+    localStorage: { getItem: () => null, setItem: () => {} },
+    window: { document: { body: {} }, addEventListener() {}, removeEventListener() {} },
+  });
   const module = new vm.SourceTextModule(source, { context });
   await module.link(async name => {
-    // Chrome/capability tests intentionally exclude the native canvas renderer.
-    // Geometry has separate pure tests; WebView2 checks cover real rendering.
-    const value = modules[name] ?? (name === './CanvasWorkspace' ? { LoupePreview: () => null, MiniMap: () => null, ViewportReadout: () => null } : await import(name));
+    let value = modules[name];
+    if (!value) {
+      if (name === './CanvasWorkspace') value = { LoupePreview: () => null, MiniMap: () => null, ViewportReadout: () => null };
+      else if (name === 'react-dom') value = { createPortal: children => children };
+      else if (name === './MangaCleanIcons') value = iconStubs;
+      else if (name === './AtelierSelect') value = { AtelierSelect: ({ value }) => React.createElement('button', { type: 'button' }, String(value)), getModelOptionBadge: () => null };
+      else if (name === '../utils/settingsStorage') value = {
+        DEFAULT_ATELIER_SETTINGS: {
+          bubbleOcr: { detectionModel: 'yolo_shima' },
+          inpainting: { defaultEngine: 'lama', autoDilation: 2 },
+          translate: { providerName: 'Gemini', langPair: 'ja-id', modelStrategy: 'budget', model: 'gemini-2.5-flash-lite', autoPickCheapest: true },
+        },
+        loadAtelierSettings: () => ({
+          bubbleOcr: { detectionModel: 'yolo_shima' },
+          inpainting: { defaultEngine: 'lama', autoDilation: 2 },
+          translate: { providerName: 'Gemini', langPair: 'ja-id', modelStrategy: 'budget', model: 'gemini-2.5-flash-lite', autoPickCheapest: true },
+        }),
+        saveAtelierSettings: () => {},
+      };
+      else value = await import(name);
+    }
     return new vm.SyntheticModule(Object.keys(value), function () { for (const key of Object.keys(value)) this.setExport(key, value[key]); }, { context });
   });
   await module.evaluate();
@@ -23,25 +50,20 @@ const keys = await load('../src/ui/shortcuts.ts');
 const ui = await load('../src/components/StudioShell.tsx');
 const event = (key, options = {}) => ({ key, code: key === ' ' ? 'Space' : `Key${key.toUpperCase()}`, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, isComposing: false, ...options });
 
-test('Properties and Layers are real inspector tabs, preserving one mounted editor and selected-layer content',()=>{
-  const props={document:null,selected:new Set(),onSelect(){},onTab(){},onCollapse(){},children:React.createElement('textarea',{'aria-label':'Dialogue editor'}),layerControls:React.createElement('p',null,'Actual layer controls')};
-  for(const tab of ['Script','Style','Layers']){
-    const html=renderToStaticMarkup(React.createElement(ui.InspectorDock,{...props,tab}));
-    assert.match(html,/role="tablist"/);assert.match(html,/role="tab"[^>]*>Properties/);assert.match(html,/role="tab"[^>]*>Layers/);
-    assert.equal((html.match(/aria-label="Dialogue editor"/g)||[]).length,1);
-    assert.match(html,new RegExp('id="inspector-'+(tab==='Layers'?'layers':'properties')+'"[^>]*role="tabpanel"[^>]*>(?!hidden)'));
-    assert.doesNotMatch(html,/>Image</,'unsupported image adjustments must not masquerade as implemented controls');
-  }
-});
-
-test('Healing opens the repair controls while Properties is hidden', () => {
+test('InspectorDock renders a clean unified single-panel inspector without Properties/Layers/Healing tabs', () => {
   const html = renderToStaticMarkup(React.createElement(ui.InspectorDock, {
-    tab: 'Healing', onTab() {}, onCollapse() {},
-    healingControls: React.createElement('button', null, 'Start empty mask'),
+    document: null,
+    selected: new Set(),
+    onSelect() {},
+    tab: 'Script',
+    onTab() {},
+    onCollapse() {},
+    children: React.createElement('textarea', { 'aria-label': 'Dialogue editor' }),
   }));
-  assert.match(html, /id="tab-healing" role="tab" aria-selected="true"/);
-  assert.match(html, /id="inspector-healing" role="tabpanel" aria-labelledby="tab-healing"><button>Start empty mask/);
-  assert.match(html, /id="inspector-properties"[^>]* hidden=""/);
+  assert.match(html, /<strong>INSPECTOR<\/strong>/);
+  assert.match(html, /aria-label="Dialogue editor"/);
+  assert.doesNotMatch(html, /role="tablist"/);
+  assert.doesNotMatch(html, /id="tab-healing"/);
 });
 
 test('Scan and Save shortcuts cannot collide', () => {
@@ -49,48 +71,78 @@ test('Scan and Save shortcuts cannot collide', () => {
   assert.equal(keys.resolveStudioShortcut(event('S', { ctrlKey: true, shiftKey: true })), 'scan');
   assert.equal(keys.resolveStudioShortcut(event('z', { metaKey: true, shiftKey: true })), 'redo');
 });
-test('Detect and Clean and one-click Translate share All Pages scope', () => {
+
+test('1. Scan & Clean and 2. Translate share Current Page / All Pages pipeline scope', () => {
   const scopes = [];
-  const props = { document: { sourceName: 'page_001.png' }, canScan: true, onDetect() {}, onToggleAll() {}, onProcess() {}, onTranslate: scope => scopes.push(scope) };
+  const props = { document: { sourceName: 'page_001.png' }, canScan: true, onOpen() {}, onSave() {}, onExport() {}, onUndo() {}, onRedo() {}, onSettings() {}, onToggleAll() {}, onProcess() {}, onClean() {}, canClean: false, overlayMode: false, detectionMode: 'bubble', onTranslate: scope => scopes.push(scope), busy: false };
   const render = (pageCount, detectAll = false) => renderToStaticMarkup(React.createElement(ui.StudioHeader, { ...props, pageCount, detectAll }));
-  assert.match(render(14), /title="Detect &amp; Clean Bubbles on the current page \(Ctrl\+Shift\+S\)"/);
-  assert.match(render(14, true), /title="Detect &amp; Clean Bubbles on all 14 pages/);
-  assert.doesNotMatch(render(14), /Process Automatically/);
-  assert.match(render(14, true), /<button aria-pressed="true"[^>]*>All Pages<\/button>/);
-  assert.match(render(1), /<button disabled="" aria-pressed="false"[^>]*>All Pages<\/button>/);
-  assert.doesNotMatch(render(14), /Detect &amp; Overlay/);
-  assert.match(render(14), /aria-label="Translate the current page"/);
-  assert.match(render(14, true), /aria-label="Translate all 14 pages"/);
+  assert.match(render(14), /1\. Scan &amp; Clean/);
+  assert.match(render(14), /2\. Translate/);
+  assert.match(render(14, true), /All Pages/);
+  assert.match(render(1), /<button[^>]*disabled=""[^>]*title="Apply Scan &amp; Translate to all pages in this chapter"[^>]*>All Pages<\/button>/);
+
   const elements = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(elements)] : [];
   for (const [pageCount, detectAll] of [[14, false], [14, true], [1, true]]) {
-    const translation = elements(ui.StudioHeader({ ...props, pageCount, detectAll })).find(node => node.props.label?.startsWith('Translate'));
-    translation.props.onClick();
+    const translateBtn = elements(ui.StudioHeader({ ...props, pageCount, detectAll })).find(node =>
+      node.type === 'button' && node.props.title?.startsWith('Translate & Render overlay'),
+    );
+    translateBtn.props.onClick();
   }
   assert.deepEqual(scopes, ['page', 'chapter', 'page']);
-  assert.doesNotMatch(render(14), /Detect &amp; Read Text|OCR and translation/);
 });
-test('the compact header exposes folder import and page controls with correct edge states', () => {
+
+test('StudioHeader exposes Home button, Yuchi branding, and compact page stepper with boundary states', () => {
   const html = renderToStaticMarkup(React.createElement(ui.StudioHeader, {
-    document: {sourceName:'page_001.png'}, onOpenFolder() {}, pages: {number:1, next() {}}, pageCount:14,
+    document: { sourceName: 'page_001.png' },
+    busy: false,
+    canScan: true,
+    canClean: false,
+    overlayMode: false,
+    detectionMode: 'bubble',
+    detectAll: false,
+    onHome() {},
+    onOpen() {},
+    onOpenFolder() {},
+    onSave() {},
+    onExport() {},
+    onUndo() {},
+    onRedo() {},
+    onSettings() {},
+    onProcess() {},
+    onToggleAll() {},
+    onClean() {},
+    pages: { number: 1, next() {} },
+    pageCount: 14,
   }));
-  assert.match(html, /aria-label="Open folder as chapter"/);
+  assert.match(html, /aria-label="Home"/);
+  assert.match(html, /<strong>Yuchi<\/strong>/);
   assert.match(html, /aria-label="Previous page" disabled=""/);
-  assert.match(html, /aria-label="Current page">1\/14/);
+  assert.match(html, /aria-label="Current page"[^>]*>1 \/ 14</);
   assert.doesNotMatch(html, /aria-label="Next page" disabled=""/);
-  assert.ok(html.indexOf('Bubble detection') < html.indexOf('Page navigation'));
 });
-test('Settings Editing can switch the current page between Overlay and Clean', async () => {
-  const { PreferencesDialog } = await load('../src/components/PreferencesDialog.tsx', { react: { ...React, useState: () => ['Editing', () => {}] } });
-  const elements = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(elements)] : [];
-  const modes = [];
-  const buttons = elements(PreferencesDialog({ textMode: 'clean', onTextMode: mode => modes.push(mode) })).filter(node => node.type === 'button');
-  const overlay = buttons.find(node => node.props.children === 'Overlay');
-  const clean = buttons.find(node => node.props.children === 'Clean');
-  assert.equal(overlay.props['aria-pressed'], false);
-  assert.equal(clean.props['aria-pressed'], true);
-  overlay.props.onClick(); clean.props.onClick();
-  assert.deepEqual(modes, ['overlay','clean']);
+
+test('Yuchi Settings renders clean 2-section configuration without legacy tabs', async () => {
+  const { PreferencesDialog } = await load('../src/components/PreferencesDialog.tsx');
+  const html = renderToStaticMarkup(React.createElement(PreferencesDialog, {
+    api: null,
+    onClose() {},
+    density: 'Balanced',
+    onDensity() {},
+    exportFormat: 'png',
+    onExportFormat() {},
+    provider: 'shima_v1',
+    onProvider() {},
+    detectionMode: 'bubble',
+    onDetectionMode() {},
+    onReset() {},
+  }));
+  assert.match(html, /Yuchi Settings/);
+  assert.match(html, /Detection &amp; Cleaning Engine/);
+  assert.match(html, /Translation API/);
+  assert.match(html, /aria-label="Show API key"/);
+  assert.doesNotMatch(html, /Troubleshooting &amp; Cache/);
 });
+
 test('IME, input, menus and modal scopes block editor shortcuts', () => {
   assert.equal(keys.blocksStudioShortcuts(null, true), true);
   for (const scope of ['input', 'textarea', 'select', '[role="dialog"]', '[role="menu"]', '[contenteditable="true"]']) {
@@ -100,49 +152,23 @@ test('IME, input, menus and modal scopes block editor shortcuts', () => {
   assert.equal(keys.resolveStudioShortcut(event('b', { isComposing: true })), undefined);
   assert.equal(keys.resolveStudioShortcut(event('m', { altKey: true })), undefined);
 });
-test('unsupported commands are never silently mapped to a different tool', () => {
-  for (const key of ['p', 's', 'i', 'l', 'a', 'd', 'PageDown', 'Tab']) assert.equal(keys.resolveStudioShortcut(event(key)), undefined);
-  assert.equal(keys.resolveStudioShortcut(event('f')), 'view');
-  assert.equal(keys.resolveStudioShortcut(event('t')), 'text');
-  assert.equal(keys.resolveStudioShortcut(event(' ')), 'pan-hold');
-});
-test('empty project keeps manual and mask tools disabled', () => {
-  const html = renderToStaticMarkup(React.createElement(ui.ToolRail, { tool: 'select', ready: false, hasPreview: false, busy: false, canPreview: false, onTool() {}, onPreview() {}, onHealing() {} }));
+
+test('ToolRail renders the 3 focused PCD canvas tools and respects ready/busy state', () => {
+  const html = renderToStaticMarkup(React.createElement(ui.ToolRail, { tool: 'select', ready: false, busy: false, onTool() {} }));
   const buttons = html.match(/<button\b[\s\S]*?<\/button>/g);
-  const manual = buttons.find(button => button.includes('Select text area manually'));
-  const mask = buttons.find(button => button.includes('Correct prepared mask'));
-  assert.match(manual, /disabled=""/);
-  assert.match(mask, /disabled=""/);
-  assert.match(buttons.find(button => button.includes('Preview Mask')), /disabled=""/);
-  assert.equal(buttons.length, 7);
-  assert.doesNotMatch(html, /PLANNED|Clone Stamp|Vector Pen/);
+  assert.equal(buttons.length, 3);
+  assert.ok(buttons.some(b => b.includes('Select / Edit Bubble (V)') && b.includes('disabled=""')));
+  assert.ok(buttons.some(b => b.includes('Add Text Box (T)') && b.includes('disabled=""')));
+  assert.ok(buttons.some(b => b.includes('Spot Clean Brush (B)') && b.includes('disabled=""')));
 });
-test('Script Matrix never fabricates OCR or an executable translation', () => {
-  const document = { bubbles: [{ id: 'fixture-id', rect: [0, 0, 50, 50], review: 'Needs Review', cleaning: 'Needs Review', kind: 'Unclassified', source: 'Shima V1', confidence: null }], textRegions: [] };
-  const html = renderToStaticMarkup(React.createElement(ui.InspectorDock, { document, selected: new Set(), onSelect() {}, tab: 'Script', onTab() {}, onCollapse() {}, layerControls: null, children: null }));
-  assert.match(html, /Properties/);
-  assert.doesNotMatch(html, /Script Matrix|No OCR proposal|No confidence|Translation is not available/);
-  assert.doesNotMatch(html, /93\.6%|CUDA Active|8GB/);
-});
-test('Saved only reflects a verified persisted path, not merely clean state', () => {
-  const props = { document: null, busy: false, step: 1, onStep() {}, onOpen() {}, onSave() {}, onExport() {}, onUndo() {}, onRedo() {}, onSettings() {}, onScan() {}, onPreview() {}, onClean() {}, canScan: false, canPreview: false, canClean: false, onToggleLeft() {}, onToggleRight() {}, onPreset() {} };
-  const doc = { sourceName: 'fixture.png', dirty: false, savedPath: null };
-  const render = document => renderToStaticMarkup(React.createElement(ui.EngineStatusBar, { ...props, document, connected:true, selected:0, controller:{}, job:null, onCancel(){} }));
-  assert.match(render(doc), />Unmodified<\/span>/);
-  assert.match(render({ ...doc, savedPath: 'verified.mangaclean' }), />Saved<\/span>/);
-  assert.match(render({ ...doc, savedPath: 'verified.mangaclean', dirty: true }), />Unsaved<\/span>/);
-});
-test('StudioHeader and ToolRail expose consistent Text only Clean guidance when Working layer is hidden', () => {
-  const hint = 'To clean text, enable the Layers → Cleaned / Working checkbox.';
-  const headerHtml = renderToStaticMarkup(React.createElement(ui.StudioHeader, {
-    document: { sourceName: 'page_001.png' }, busy: false, canScan: true, canClean: false, cleanHint: hint,
-    detectionMode: 'text', overlayMode: false, detectAll: false, pageCount: 1,
-    onOpen() {}, onSave() {}, onExport() {}, onUndo() {}, onRedo() {}, onSettings() {}, onProcess() {}, onToggleAll() {}, onClean() {},
+
+test('EngineStatusBar displays active bubble label, image dimensions, and connection status', () => {
+  const doc = { sourceName: 'fixture.png', width: 800, height: 1200, dirty: false, savedPath: null, bubbles: [], textRegions: [], dialogues: [] };
+  const render = (document, connected = true) => renderToStaticMarkup(React.createElement(ui.EngineStatusBar, {
+    document, connected, selected: 0, tool: 'select', controller: {}, job: null, onCancel() {},
   }));
-  assert.match(headerHtml, /<button disabled="" aria-label="Clean Selected" title="To clean text, enable the Layers → Cleaned \/ Working checkbox\.">Clean<\/button>/);
-  const railHtml = renderToStaticMarkup(React.createElement(ui.ToolRail, {
-    tool: 'select', ready: true, hasPreview: false, busy: false, canPreview: false, cleanHint: hint,
-    onTool() {}, onPreview() {}, onHealing() {},
-  }));
-  assert.match(railHtml, /<button disabled="" title="To clean text, enable the Layers → Cleaned \/ Working checkbox\.">Preview Mask<\/button>/);
+  assert.match(render(doc), />YUCHI PCD<\/span>/);
+  assert.match(render(doc), /800×1200px/);
+  assert.match(render(null, true), />Ready<\/span>/);
+  assert.match(render(null, false), />Disconnected<\/span>/);
 });

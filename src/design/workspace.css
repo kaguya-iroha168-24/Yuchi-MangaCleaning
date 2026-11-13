@@ -380,6 +380,16 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
   flex-wrap: wrap;
   justify-content: center;
 }
+.floating-canvas-pill .pill-btn {
+  white-space: nowrap;
+}
+.dock-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  scrollbar-width: thin;
+}
 .canvas-box-ops {
   display: inline-flex;
   align-items: center;

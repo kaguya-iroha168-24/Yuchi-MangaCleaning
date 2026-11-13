@@ -5,7 +5,21 @@ import { editRegion, RegionInteraction, type RegionHandle, type RegionRect } fro
 
 const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 type Gesture = { id: string; rect: number[]; handle: RegionHandle; start: Point; pointer: number; element: HTMLElement; moved: boolean };
-type RegionObject = { id: string; rect: number[]; text: string; number?: number; locked?: boolean; bubbleBound?: boolean; status?: 'raw' | 'draft' | 'done' | 'error' | 'excluded'; overflow?: boolean; reorderNumber?: number | null };
+type LiveTextPreview = {
+  family: string;
+  size: number;
+  weight: number;
+  italic: boolean;
+  color: string;
+  alignment: 'left' | 'center' | 'right';
+  lineHeight: number;
+  strokeWidth: number;
+  strokeColor: string;
+  padding: number;
+  useLiveFallback: boolean;
+};
+
+type RegionObject = { id: string; rect: number[]; text: string; number?: number; locked?: boolean; bubbleBound?: boolean; status?: 'raw' | 'draft' | 'done' | 'error' | 'excluded'; overflow?: boolean; reorderNumber?: number | null; livePreview?: LiveTextPreview };
 
 export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
   regions: RegionObject[]; selected: string | null; scale: number; offset: Point; width: number; height: number; imageWidth: number; imageHeight: number;
@@ -62,6 +76,8 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
       const cover = props.showCovers && raster?.coverPng ? raster.coverRect : null;
       const anchor = props.showCovers ? raster?.overlayOrigin : null;
       const showInk = raster && (!props.showCovers || !region.bubbleBound || anchor);
+      const useFallbackText = Boolean(props.typography && region.livePreview && region.text.trim() && (region.livePreview.useLiveFallback || !showInk));
+      const lp = region.livePreview;
       const intersects = (a: number, b: number, c: number, d: number) => a + c >= 0 && b + d >= 0 && a <= props.width && b <= props.height;
       if (!intersects(left, top, w, h) && !(cover && intersects(props.offset.x + cover[0] * props.scale, props.offset.y + cover[1] * props.scale, cover[2] * props.scale, cover[3] * props.scale))) return null;
       const active = (props.selectedIds ? props.selectedIds.has(region.id) : region.id === props.selected) && (props.showHighlight ?? props.showSelection);
@@ -95,7 +111,43 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
             </>}
         {props.numberedText && !props.reorderMode && <span className="source-detection-number">T{String(region.number ?? index+1).padStart(2,'0')}</span>}
         {cover && raster?.coverPng && <img className="typography-cover" src={`data:image/png;base64,${raster.coverPng}`} style={{ left: (cover[0] - x) * props.scale, top: (cover[1] - y) * props.scale, width: cover[2] * props.scale, height: cover[3] * props.scale }} draggable={false} alt="" />}
-        {showInk && <img className="typography-raster" src={`data:image/png;base64,${raster.png}`} style={anchor ? {left:(anchor[0]-x)*props.scale, top:(anchor[1]-y)*props.scale, width:raster.width*props.scale, height:raster.height*props.scale} : undefined} draggable={false} alt="" />}
+        {useFallbackText && lp ? (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: `${Math.max(0, lp.padding) * props.scale}px`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: lp.alignment === 'left' ? 'flex-start' : lp.alignment === 'right' ? 'flex-end' : 'center',
+              pointerEvents: 'none',
+              userSelect: 'none',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                fontFamily: `"${lp.family}", "Comic Sans MS", "Plus Jakarta Sans", sans-serif`,
+                fontSize: `${Math.max(4, lp.size * props.scale)}px`,
+                fontWeight: lp.weight,
+                fontStyle: lp.italic ? 'italic' : 'normal',
+                color: lp.color,
+                textAlign: lp.alignment,
+                lineHeight: lp.lineHeight,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                overflowWrap: 'anywhere',
+                paintOrder: 'stroke fill',
+                WebkitTextStroke: lp.strokeWidth > 0 ? `${Math.max(0.5, lp.strokeWidth * props.scale)}px ${lp.strokeColor}` : undefined,
+              }}
+            >
+              {region.text}
+            </div>
+          </div>
+        ) : (
+          showInk && <img className="typography-raster" src={`data:image/png;base64,${raster.png}`} style={anchor ? {left:(anchor[0]-x)*props.scale, top:(anchor[1]-y)*props.scale, width:raster.width*props.scale, height:raster.height*props.scale} : undefined} draggable={false} alt="" />
+        )}
         {active && props.showSelection && !region.locked && handles.map(handle => <span key={handle} role="button" tabIndex={props.enabled ? 0 : -1} aria-label={`Resize ${props.candidate ? 'bubble' : props.typography ? 'dialogue' : 'text region'} ${handle}`} className={`text-region-handle handle-${handle}`} onPointerDown={event => begin(event, region, handle)} />)}
       </div>;
     })}

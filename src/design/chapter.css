@@ -1,7 +1,7 @@
 .studio-header {
-  height: var(--studio-header-height, 44px) !important;
-  min-height: var(--studio-header-height, 44px) !important;
-  max-height: var(--studio-header-height, 44px) !important;
+  height: 48px !important;
+  min-height: 48px !important;
+  max-height: 48px !important;
   padding: 0 10px;
   gap: 8px;
   background: var(--studio-panel);
@@ -10,6 +10,12 @@
   align-items: center;
   flex: none;
   box-sizing: border-box;
+}
+
+.studio-project {
+  flex: 0 1 auto !important;
+  max-width: 150px !important;
+  min-width: 60px;
 }
 
 .header-actions {
@@ -215,11 +221,11 @@
   cursor: not-allowed;
 }
 
-/* Left Page Strip (Locked 180px) */
+/* Left Page Strip (Compact 150px) */
 .chapter-navigator {
-  width: var(--studio-navigator-width, 180px) !important;
-  min-width: var(--studio-navigator-width, 180px) !important;
-  max-width: var(--studio-navigator-width, 180px) !important;
+  width: 150px !important;
+  min-width: 150px !important;
+  max-width: 150px !important;
   flex: none;
   background: var(--studio-panel);
   border-inline-end: 1px solid var(--studio-border);
@@ -230,7 +236,7 @@
 }
 
 .chapter-navigator.expanded {
-  width: var(--studio-navigator-width, 180px) !important;
+  width: 150px !important;
 }
 
 .chapter-heading {
@@ -350,22 +356,22 @@
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px rgba(0,0,0,0.85);
 }
 
 .page-status-dot.status-raw {
-  background: var(--status-raw);
+  background: #6B7280;
 }
 
 .page-status-dot.status-draft {
-  background: var(--status-draft);
+  background: #EAB308;
 }
 
 .page-status-dot.status-done {
-  background: var(--status-done);
+  background: #22C55E;
 }
 
 .chapter-page-label {

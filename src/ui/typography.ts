@@ -281,8 +281,8 @@ export class TypographySession {
     const text = { ...base, ...fields };
     this.snapshot = { ...this.snapshot, drafts: { ...this.snapshot.drafts, [id]: text } };
     clearTimeout(this.timers.get(id));
-    this.timers.set(id, setTimeout(() => { this.timers.delete(id); this.request(text); }, 150));
-    this.publish();
+    this.timers.set(id, setTimeout(() => { this.timers.delete(id); this.request(text); }, 25));
+    this.publish(true);
   }
   async pose(id: string, rect: RegionRect) { this.edit(id, { x: rect[0], y: rect[1], width: rect[2], height: rect[3] }); await this.flush(); }
   async resizeFont(id: string, bubbleId: string, delta: number) {
@@ -362,7 +362,7 @@ export class TypographySession {
   discard(id: string) {
     const drafts = { ...this.snapshot.drafts }; delete drafts[id];
     this.snapshot = { ...this.snapshot, drafts }; clearTimeout(this.timers.get(id)); this.timers.delete(id); this.keys.delete(id);
-    const text = this.saved.get(id); if (text) this.request(text); this.publish();
+    const text = this.saved.get(id); if (text) this.request(text); this.publish(true);
   }
   async flush(): Promise<void> {
     while (this.casePreviews.size) await Promise.all([...this.casePreviews]);
@@ -416,9 +416,14 @@ export class TypographySession {
       }
     } finally { this.draining = false; }
   }
-  private publish() {
+  private publish(immediate = false) {
     const dirty = Object.keys(this.snapshot.drafts).length > 0;
     if (dirty !== this.dirty) { this.dirty = dirty; this.callbacks.dirty(dirty); }
+    if (immediate && !this.disposed) {
+      if (this.frame !== null) { cancelAnimationFrame(this.frame); this.frame = null; }
+      this.listeners.forEach(listener => listener());
+      return;
+    }
     if (this.frame === null && !this.disposed) this.frame = requestAnimationFrame(() => { this.frame = null; this.listeners.forEach(listener => listener()); });
   }
   dispose() {

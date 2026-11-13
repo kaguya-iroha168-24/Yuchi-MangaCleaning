@@ -153,7 +153,7 @@ test('inspector copy/paste buttons track clipboard, honor disabled state and reu
   tree = render(text, true);
   assert.equal(button(tree, 'Copy Style').props.disabled, true);
   assert.equal(button(tree, 'Paste Style').props.disabled, true);
-  assert.equal(button(render(null), 'Paste Style'), undefined);
+  assert.equal(button(render(null), 'Paste Style').props.disabled, true);
   assert.equal(fontRequests, 1);
   assert.equal(subscriptions, 1);
   session.dispose();

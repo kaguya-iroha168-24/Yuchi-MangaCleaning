@@ -28,7 +28,7 @@ test('manual clean has no review-confirm barrier and automatic processing stays 
   const app=fs.readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
   assert.doesNotMatch(app,/Apply this validated text mask/);
   assert.match(app,/\/v1\/process/);
-  assert.match(app,/skip_ocr:true/);
+  assert.match(app,/skip_ocr:\s*true/);
 });
 test('terminal automatic jobs refresh retained page pixels even after cancellation or failure',()=>{
   assert.equal(typeof api.refreshJobImages,'function');

@@ -62,10 +62,10 @@
   --studio-muted: var(--text-secondary);
 
   /* Layout Dimensions (Strict CLS-Free) */
-  --studio-header-height: 44px;
+  --studio-header-height: 48px;
   --studio-context-height: 36px;
   --studio-rail-width: 44px;
-  --studio-navigator-width: 180px;
-  --studio-inspector-width: 320px;
+  --studio-navigator-width: 150px;
+  --studio-inspector-width: 300px;
   --studio-status-height: 28px;
 }

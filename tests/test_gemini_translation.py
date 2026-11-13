@@ -13,7 +13,15 @@ import cv2
 import numpy as np
 
 from backend import main
-from backend.translation import Gemini, GOOGLE_HOST, TranslationError
+from backend.translation import (
+    DEEPSEEK_HOST,
+    OPENAI_HOST,
+    Gemini,
+    GOOGLE_HOST,
+    OpenAICompatible,
+    TranslationError,
+    discover_openai_models,
+)
 from mangaclean.core.bubble_detector import Bubble
 from mangaclean.core.region_graph import RegionGraph, TextRegion
 from mangaclean.services.chapter import Chapter
@@ -250,6 +258,104 @@ class GeminiTranslation(unittest.TestCase):
                 release.set()
                 client.post('/v1/translation/settings', headers=headers, json={'clear': True})
                 main.store.chapter = None
+
+
+    def test_openai_compatible_discovery_chat_and_vision(self):
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        openai_models = Mock(status=200)
+        openai_models.read.return_value = json.dumps({'data': [
+            {'id': 'gpt-4o'},
+            {'id': 'gpt-4o-mini'},
+            {'id': 'gpt-4o-audio-preview'},
+            {'id': 'whisper-1'},
+        ]}).encode()
+        deepseek_models = Mock(status=200)
+        deepseek_models.read.return_value = json.dumps({'data': [
+            {'id': 'deepseek-reasoner'},
+            {'id': 'deepseek-chat'},
+        ]}).encode()
+        with patch('backend.translation.http.client.HTTPSConnection') as conn:
+            conn.return_value.getresponse.side_effect = [openai_models, deepseek_models]
+            self.assertEqual(discover_openai_models('sk-test-openai-key', 'openai'), ['gpt-4o-mini', 'gpt-4o'])
+            self.assertEqual(discover_openai_models('sk-test-deepseek-key', 'deepseek'), ['deepseek-chat', 'deepseek-reasoner'])
+            self.assertEqual(conn.call_args_list[0].args[0], OPENAI_HOST)
+            self.assertEqual(conn.call_args_list[1].args[0], DEEPSEEK_HOST)
+
+        chat_ok = Mock(status=200)
+        chat_ok.read.return_value = json.dumps({'choices': [{'message': {'content': '[{"id":0,"text":"Halo"}]'}}]}).encode()
+        vision_ok = Mock(status=200)
+        vision_ok.read.return_value = json.dumps({'choices': [{'message': {'content': '[{"id":0,"source":"HI","text":"Hai"}]'}}]}).encode()
+        crop = np.full((24, 32, 3), 255, np.uint8)
+        with patch('backend.translation.http.client.HTTPSConnection') as conn:
+            conn.return_value.getresponse.side_effect = [chat_ok, chat_ok, vision_ok]
+            ds = OpenAICompatible(model='deepseek-chat', key='sk-test-deepseek', provider_kind='deepseek', target_lang='Indonesian')
+            ds.ping()
+            self.assertEqual(ds.translate(['Hello']), ['Halo'])
+            with self.assertRaises(TranslationError):
+                ds.read_and_translate([crop])
+            oa = OpenAICompatible(model='gpt-4o-mini', key='sk-test-openai', provider_kind='openai', target_lang='Indonesian')
+            self.assertEqual(oa.read_and_translate([crop]), [('HI', 'Hai')])
+            req_body = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertTrue(any(part.get('type') == 'image_url' for part in req_body['messages'][1]['content']))
+
+        endpoint_models = Mock(status=200)
+        endpoint_models.read.return_value = json.dumps({'data': [{'id': 'gpt-4.1-mini'}, {'id': 'gpt-4o-mini'}]}).encode()
+        with patch('backend.translation._save_persisted_config'):
+            with patch('backend.translation.http.client.HTTPSConnection') as conn:
+                conn.return_value.getresponse.return_value = endpoint_models
+                res = client.post('/v1/translation/models', headers=headers,
+                                  json={'providerName': 'openai', 'key': 'sk-endpoint-openai-123456'})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['models'], ['gpt-4o-mini', 'gpt-4.1-mini'])
+
+    def test_deepseek_non_vision_falls_back_to_local_ocr_and_translates(self):
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        source = np.full((90, 90, 3), 255, np.uint8)
+        interior = np.full((60, 60), 255, np.uint8)
+        bubble = Bubble((15, 15, 60, 60), interior, np.zeros_like(interior))
+        graph = RegionGraph.for_legacy(source, 'deepseek.png')
+        region = TextRegion((20, 20, 50, 50), bubble_id=bubble.id, provenance={'origin': 'automatic_bubble_text_region'})
+        graph.add(region)
+        main.store.document = doc = main.Document(
+            source, source.copy(), 'deepseek.png', np.zeros(source.shape[:2], np.uint8),
+            bubbles=[bubble], region_graph=graph,
+        )
+        main.store.chapter = main.store.job = None
+        main.store.undo.clear()
+        main.store.redo.clear()
+        with patch('backend.translation._save_persisted_config'):
+            setup = client.post('/v1/translation/settings', headers=headers, json={
+                'providerName': 'deepseek',
+                'model': 'deepseek-chat',
+                'key': 'sk-test-deepseek-key-12345',
+                'skipVerify': True,
+            })
+            self.assertEqual(setup.status_code, 200, setup.text)
+            try:
+                with patch.dict(main.__dict__, {'recognize': lambda crop, cfg, cancel: {
+                    'text': 'OHAYO', 'provider': 'mock-ocr', 'model_id': 'm1', 'device': 'cpu',
+                }}):
+                    with patch('backend.translation.OpenAICompatible.translate', return_value=['Selamat pagi']) as tx:
+                        res = client.post('/v1/translation/start', headers=headers,
+                                          json={'pageId': graph.page_id, 'scope': 'page'})
+                        self.assertEqual(res.status_code, 200, res.text)
+                        deadline = monotonic() + 5
+                        while main.store.job['status'] == 'running' and monotonic() < deadline:
+                            sleep(.01)
+                        self.assertEqual(main.store.job['status'], 'done', main.store.job)
+                        tx.assert_called_once_with(['OHAYO'])
+                self.assertEqual(len(doc.dialogues), 1)
+                self.assertEqual(doc.dialogues[0].text, 'Selamat pagi')
+                ocr_info = doc.region_graph.region(region.id).provenance['ocr']
+                self.assertEqual(ocr_info['provider'], 'local-ocr')
+                self.assertEqual(ocr_info['raw_text'], 'OHAYO')
+            finally:
+                client.post('/v1/translation/settings', headers=headers, json={
+                    'providerName': 'gemini', 'model': 'gemini-2.5-flash', 'key': '', 'skipVerify': True,
+                })
+                client.post('/v1/translation/settings', headers=headers, json={'clear': True})
 
 
 if __name__ == '__main__':

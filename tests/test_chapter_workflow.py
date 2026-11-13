@@ -126,4 +126,49 @@ class ChapterWorkflow(unittest.TestCase):
             np.testing.assert_array_equal(main.store.document.working,expected)
             np.testing.assert_array_equal(main.store.document.source,original)
 
+    def test_mask_image_webp_upload_and_zip_export(self):
+        img_a = np.full((64, 64, 3), 240, np.uint8)
+        img_b = np.full((64, 64, 3), 210, np.uint8)
+        ok_a, webp_a = cv2.imencode('.webp', img_a)
+        ok_b, webp_b = cv2.imencode('.webp', img_b)
+        self.assertTrue(ok_a and ok_b)
+
+        opened = self.client.post(
+            '/v1/open?discard=true',
+            headers=self.headers,
+            files={'file': ('single.webp', BytesIO(webp_a.tobytes()), 'image/webp')},
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
+
+        imported = self.client.post(
+            '/v1/pages/import',
+            headers=self.headers,
+            files=[
+                ('files', ('p1.webp', BytesIO(webp_a.tobytes()), 'image/webp')),
+                ('files', ('p2.webp', BytesIO(webp_b.tobytes()), 'image/webp')),
+            ],
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        pages = imported.json()['chapter']['pages']
+        self.assertEqual([p['name'] for p in pages], ['p1.webp', 'p2.webp'])
+
+        doc = main.store.document
+        doc.text_clean_mask = np.zeros((64, 64), np.uint8)
+        doc.text_clean_mask[10:20, 12:24] = 255
+        single_mask = self.client.get('/v1/image/mask', headers=self.headers)
+        page_mask = self.client.get(f"/v1/pages/{pages[0]['id']}/image/mask", headers=self.headers)
+        self.assertEqual(single_mask.status_code, 200)
+        self.assertEqual(page_mask.status_code, 200)
+        for payload in (single_mask.content, page_mask.content):
+            decoded = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_UNCHANGED)
+            self.assertEqual(decoded.shape[:2], (64, 64))
+            self.assertEqual(set(np.unique(decoded).tolist()), {0, 255})
+
+        exported = self.client.get('/v1/export/zip?kind=png', headers=self.headers)
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertEqual(exported.headers['content-type'], 'application/zip')
+        with ZipFile(BytesIO(exported.content)) as archive:
+            self.assertEqual(sorted(archive.namelist()), ['001-p1.png', '002-p2.png'])
+
+
 if __name__=='__main__':unittest.main()

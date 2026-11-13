@@ -51,14 +51,25 @@ class Chapter:
         return identifier
 
     @staticmethod
+    def _doc_statuses(doc) -> tuple[bool, bool]:
+        cleaned = (
+            any(getattr(b, 'last_applied_mask', None) is not None or getattr(b, 'cleaning_status', '') == 'Cleaned' for b in doc.bubbles)
+            or getattr(doc, 'text_clean_mask', None) is not None
+            or any(r.provenance.get('origin') == 'automatic_text_detection' for r in doc.region_graph.text_regions)
+        )
+        translated = any(isinstance(getattr(d, 'text', None), str) and d.text.strip() != '' for d in doc.dialogues)
+        return cleaned, translated
+
+    @staticmethod
     def _page(doc):
         height,width=doc.source.shape[:2]
         thumb=cv2.resize(doc.source,(max(1,round(width*min(160/width,200/height))),max(1,round(height*min(160/width,200/height)))))
         ok,png=cv2.imencode('.png',thumb,[cv2.IMWRITE_PNG_COMPRESSION,1])
         if not ok:raise ValueError('Thumbnail encoding failed.')
+        cleaned, translated = Chapter._doc_statuses(doc)
         return dict(id=doc.region_graph.page_id,name=Path(doc.source_name).name,width=width,height=height,
-                  dirty=True,revision=doc.revision,bubbles=len(doc.bubbles),savedPath=None,
-                  thumbnail=base64.b64encode(png).decode('ascii'),undo=[],redo=[])
+                  dirty=True,revision=doc.revision,bubbles=len(doc.bubbles),cleaned=cleaned,translated=translated,
+                  savedPath=None,thumbnail=base64.b64encode(png).decode('ascii'),undo=[],redo=[])
 
     def _stamp(self, store):
         # All committed content edits increment revision. History may change
@@ -71,7 +82,8 @@ class Chapter:
         if self.active is None:return
         doc=store.require();page=self.row(self.active)
         if doc.region_graph.page_id!=self.active:raise ValueError('Active page identity mismatch.')
-        page.update(dirty=doc.dirty,revision=doc.revision,bubbles=len(doc.bubbles),savedPath=doc.saved_path)
+        cleaned, translated = Chapter._doc_statuses(doc)
+        page.update(dirty=doc.dirty,revision=doc.revision,bubbles=len(doc.bubbles),cleaned=cleaned,translated=translated,savedPath=doc.saved_path)
         stamp=self._stamp(store)
         files=[self.active+'.mangaclean',*page['undo'],*page['redo']]
         if stamp==self._persisted_stamp and all((self.folder/name).is_file() for name in files):return

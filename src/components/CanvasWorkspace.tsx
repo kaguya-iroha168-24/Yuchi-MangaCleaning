@@ -18,16 +18,53 @@ function useSize(ref: React.RefObject<HTMLDivElement | null>) {
   return size;
 }
 
-export function FloatingCanvasToolbar({ controller, boxOps }: { controller: ViewportController; boxOps?: ReactNode }) {
+export type PcdStage = 'original' | 'mask' | 'cleaned' | 'final';
+
+export function FloatingCanvasToolbar({
+  controller,
+  boxOps,
+  pcdStage = 'final',
+  onPcdStage,
+}: {
+  controller: ViewportController;
+  boxOps?: ReactNode;
+  pcdStage?: PcdStage;
+  onPcdStage?: (stage: PcdStage) => void;
+}) {
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { scale } = useSyncExternalStore(controller.subscribeMetrics, controller.getMetrics);
-  return <aside className="floating-canvas-pill" role="toolbar" aria-label="Canvas viewport controls" onPointerDown={event => event.stopPropagation()}>
+  const stages: Array<{ id: PcdStage; label: string; title: string }> = [
+    { id: 'original', label: 'Original', title: 'Stage 1: Raw Input Image' },
+    { id: 'mask', label: 'Detection Mask', title: 'Stage 2: CV Segmentation & Inpainting Mask' },
+    { id: 'cleaned', label: 'Cleaned Only', title: 'Stage 3: Inpainted Background Only' },
+    { id: 'final', label: 'Cleaned + Text', title: 'Stage 4: Final Translation Overlay' },
+  ];
+  return <aside className="floating-canvas-pill" role="toolbar" aria-label="Canvas viewport and pipeline stage controls" onPointerDown={event => event.stopPropagation()}>
     <div className="pill-group pill-zoom">
       <button type="button" className="pill-btn" title="Zoom out (−)" aria-label="Zoom out" onClick={() => controller.zoomBy(1 / 1.2)}>−</button>
       <button type="button" className="pill-btn pill-readout" title="Reset zoom to 100%" onClick={() => controller.actualScale(1.0)}>{Math.round(scale * 100)}%</button>
       <button type="button" className="pill-btn" title="Zoom in (+)" aria-label="Zoom in" onClick={() => controller.zoomBy(1.2)}>+</button>
       <button type="button" className="pill-btn pill-fit" title="Fit to page" aria-label="Fit to page" onClick={() => controller.fit('page')}>Fit</button>
     </div>
+    {onPcdStage && (
+      <>
+        <div className="pill-separator" />
+        <div className="pill-group" role="group" aria-label="PCD Pipeline Stage View">
+          {stages.map(s => (
+            <button
+              key={s.id}
+              type="button"
+              className={`pill-btn ${pcdStage === s.id ? 'active' : ''}`}
+              title={s.title}
+              aria-pressed={pcdStage === s.id}
+              onClick={() => onPcdStage(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </>
+    )}
     <div className="pill-separator" />
     <div className="pill-group pill-modes">
       <button type="button" className={`pill-btn ${view.mode === 'dual' ? 'active' : ''}`} title="Synchronized Dual Canvas" aria-pressed={view.mode === 'dual'} onClick={() => controller.update({ mode: 'dual', peek: false })}><DualCanvasSplitIcon size={12} /><span>Split</span></button>
@@ -86,7 +123,7 @@ type PaneProps = {
   activeLayer: 'bubble' | 'source' | 'dialogue' | null;
   title: string; source: 'original' | 'editing'; image: HTMLImageElement | null; comparison: HTMLImageElement | null; mask: HTMLImageElement | null; containers: HTMLImageElement | null;
   width: number; height: number; scale: number; controller: ViewportController; bubbles: Bubble[]; textRegions: TextRegion[]; selected: Set<string>; selectedTextId: string | null;
-  tool: CanvasTool; brushRadius: number; showRulers: boolean; showBoxes: boolean; showMask: boolean; onion: boolean;
+  tool: CanvasTool; brushRadius: number; showRulers: boolean; showBoxes: boolean; showMask: boolean; maskOnly?: boolean; onion: boolean;
   layerOpacity?: LayerOpacity; eyedropperActive?: boolean; pureColor?: [number, number, number];
   detectionMode: DetectionMode; interaction: RegionInteraction; editable: boolean; showRegions: boolean; showSelection: boolean;
   bubbleStatuses?: Record<string, 'raw' | 'draft' | 'done' | 'error' | 'excluded'>;
@@ -209,8 +246,11 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
             else if (props.tool === 'pan' || event.evt.button === 1 || event.evt.shiftKey && props.tool !== 'manual' && props.tool !== 'text') drag.current = { point: { x: event.evt.clientX, y: event.evt.clientY }, pan: view.pan };
             else if (props.tool === 'select' && props.editable && event.target === event.target.getStage()) {
               const screen = stage.current?.getPointerPosition();
-              const hit = !textMode && screen && bubbleAt(props.bubbles, { x: (screen.x - offset.x) / scale, y: (screen.y - offset.y) / scale });
-              if (hit) props.onBubble(hit.id, Boolean(event.evt.ctrlKey || event.evt.metaKey || event.evt.shiftKey));
+              const pt = screen ? { x: (screen.x - offset.x) / scale, y: (screen.y - offset.y) / scale } : null;
+              const hitBubble = !textMode && pt ? bubbleAt(props.bubbles, pt) : null;
+              const hitRegion = textMode && pt ? bubbleAt(props.textRegions, pt) : null;
+              if (hitBubble) props.onBubble(hitBubble.id, Boolean(event.evt.ctrlKey || event.evt.metaKey || event.evt.shiftKey));
+              else if (hitRegion) props.onText(hitRegion.id);
               else props.onDeselect();
             }
             else if (props.tool === 'manual' || props.tool === 'text') { selectionStart.current = point; setDraft([point.x, point.y, 0, 0]); }
@@ -228,8 +268,17 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
           onPointerLeave={() => brushCursor.current?.hide()}
           onLostPointerCapture={resetGesture}>
           <Layer listening={false}>
-            {props.source === 'editing' && props.comparison && <CanvasImage image={props.comparison} width={props.width} height={props.height} opacity={(props.layerOpacity?.original ?? 100) / 100} />}
-            {props.onion && !view.peek ? <>{props.comparison && <CanvasImage image={props.comparison} width={props.width} height={props.height} opacity={(props.layerOpacity?.original ?? 100) / 100} />}<Group clipX={cut} clipY={0} clipWidth={props.width - cut} clipHeight={props.height}>{props.image && <CanvasImage image={props.image} width={props.width} height={props.height} opacity={(props.layerOpacity?.working ?? 100) / 100} />}</Group></> : raw && <CanvasImage image={raw} width={props.width} height={props.height} opacity={(props.source === 'original' || view.peek ? (props.layerOpacity?.original ?? 100) : (props.layerOpacity?.working ?? 100)) / 100} />}
+            {props.maskOnly ? (
+              <>
+                <Rect x={0} y={0} width={props.width} height={props.height} fill="#090B10" />
+                {props.mask && <CanvasImage image={props.mask} width={props.width} height={props.height} opacity={1} />}
+              </>
+            ) : (
+              <>
+                {props.source === 'editing' && props.comparison && <CanvasImage image={props.comparison} width={props.width} height={props.height} opacity={(props.layerOpacity?.original ?? 100) / 100} />}
+                {props.onion && !view.peek ? <>{props.comparison && <CanvasImage image={props.comparison} width={props.width} height={props.height} opacity={(props.layerOpacity?.original ?? 100) / 100} />}<Group clipX={cut} clipY={0} clipWidth={props.width - cut} clipHeight={props.height}>{props.image && <CanvasImage image={props.image} width={props.width} height={props.height} opacity={(props.layerOpacity?.working ?? 100) / 100} />}</Group></> : raw && <CanvasImage image={raw} width={props.width} height={props.height} opacity={(props.source === 'original' || view.peek ? (props.layerOpacity?.original ?? 100) : (props.layerOpacity?.working ?? 100)) / 100} />}
+              </>
+            )}
             
             {brushDraft.length > 0 && (
               <Line
@@ -249,13 +298,13 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
                 opacity={props.tool === 'heal-pure' ? 0.95 : 0.65}
               />
             )}
-            {props.showMask && props.mask && <CanvasImage image={props.mask} width={props.width} height={props.height} opacity={(props.layerOpacity?.mask ?? 100) / 100} />}
+            {!props.maskOnly && props.showMask && props.mask && <CanvasImage image={props.mask} width={props.width} height={props.height} opacity={(props.layerOpacity?.mask ?? 100) / 100} />}
           </Layer>
           {brushEnabled && <Layer listening={false}><Circle ref={brushCursor} visible={false} radius={props.brushRadius} stroke={props.tool === 'heal-restore' ? '#34d399' : props.tool === 'heal-pure' ? '#38bdf8' : '#E63946'} strokeWidth={2 / scale} /></Layer>}
           {draft && <Layer listening={false}><Rect x={draft[0]} y={draft[1]} width={draft[2]} height={draft[3]} stroke="#B52837" strokeWidth={2 / scale} dash={[7 / scale, 4 / scale]} fill="rgba(230,57,70,.12)" /></Layer>}
         </Stage>
-        {!textMode && (props.showBoxes || props.selected.size > 0 || qol?.reorderMode) && !maskMode && (props.source==='original' || view.mode!=='dual' || layer==='bubble' || qol?.reorderMode) && <TextRegionOverlay showHighlight={props.showSelection} selectionOnly={Boolean(qol?.reorderMode) || props.source==='original'} candidate regions={props.bubbles.filter(b=>(props.showBoxes && (props.source==='original' || view.mode!=='dual' || qol?.reorderMode)) || props.selected.has(b.id)).map(b => ({ id:b.id, rect:b.rect as RegionRect, text:'', number:props.bubbles.indexOf(b)+1, status: props.bubbleStatuses?.[b.id] ?? (b.excluded ? 'excluded' : 'raw'), overflow: Boolean(qol?.overflowIds?.has(b.id)) }))} reviewIds={new Set(props.bubbles.filter(b => b.confidence != null && b.confidence < .25).map(b => b.id))} selected={[...props.selected][0] ?? null} selectedIds={props.selected} reorderMode={Boolean(qol?.reorderMode)} reorderOrder={qol?.reorderOrder} onReorderClick={qol?.onReorderClick} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select'} showSelection={props.showSelection && layer==='bubble'} controller={props.interaction} onSelect={id => props.onBubble(id,false)} onMultiSelect={props.onBubble} onEdit={() => {}} onCommit={props.onCommitBubble} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({point,source:props.source})} onWheel={event => {event.preventDefault();const bounds=host.current?.getBoundingClientRect();if(bounds) props.controller.update(zoomAt(view,event.deltaY<0?1.11:.9,{x:event.clientX-bounds.left,y:event.clientY-bounds.top},size,props,scale));}} />}
-        {props.showRegions && !maskMode && (showTextBoxes || (textMode && qol?.reorderMode) || (!qol?.reorderMode && props.source==='editing' && props.activeLayer==='source')) && <TextRegionOverlay
+        {!props.maskOnly && !textMode && (props.showBoxes || props.selected.size > 0 || qol?.reorderMode) && !maskMode && (props.source==='original' || view.mode!=='dual' || layer==='bubble' || qol?.reorderMode) && <TextRegionOverlay showHighlight={props.showSelection} selectionOnly={Boolean(qol?.reorderMode) || props.source==='original'} candidate regions={props.bubbles.filter(b=>(props.showBoxes && (props.source==='original' || view.mode!=='dual' || qol?.reorderMode)) || props.selected.has(b.id)).map(b => ({ id:b.id, rect:b.rect as RegionRect, text:'', number:props.bubbles.indexOf(b)+1, status: props.bubbleStatuses?.[b.id] ?? (b.excluded ? 'excluded' : 'raw'), overflow: Boolean(qol?.overflowIds?.has(b.id)) }))} reviewIds={new Set(props.bubbles.filter(b => b.confidence != null && b.confidence < .25).map(b => b.id))} selected={[...props.selected][0] ?? null} selectedIds={props.selected} reorderMode={Boolean(qol?.reorderMode)} reorderOrder={qol?.reorderOrder} onReorderClick={qol?.onReorderClick} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select'} showSelection={props.showSelection && layer==='bubble'} controller={props.interaction} onSelect={id => props.onBubble(id,false)} onMultiSelect={props.onBubble} onEdit={() => {}} onCommit={props.onCommitBubble} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({point,source:props.source})} onWheel={event => {event.preventDefault();const bounds=host.current?.getBoundingClientRect();if(bounds) props.controller.update(zoomAt(view,event.deltaY<0?1.11:.9,{x:event.clientX-bounds.left,y:event.clientY-bounds.top},size,props,scale));}} />}
+        {!props.maskOnly && props.showRegions && !maskMode && (showTextBoxes || (textMode && qol?.reorderMode) || (!qol?.reorderMode && props.source==='editing' && props.activeLayer==='source')) && <TextRegionOverlay
           numberedText={showTextBoxes || (textMode && Boolean(qol?.reorderMode))} selectionOnly={Boolean(qol?.reorderMode) || props.source==='original'}
           showHighlight={props.showSelection && props.activeLayer==='source'}
           regions={(showTextBoxes || (textMode && qol?.reorderMode)
@@ -264,7 +313,7 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
           ).map(region => ({ ...region, number: qol?.readingOrderMap?.[region.id], overflow: Boolean(qol?.overflowIds?.has(region.id)) }))}
           selected={props.selectedTextId} selectedIds={qol?.selectedTextIds} onMultiSelect={qol?.onTextMultiSelect}
           reorderMode={Boolean(qol?.reorderMode)} reorderOrder={qol?.reorderOrder} onReorderClick={qol?.onReorderClick} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select'} showSelection={props.showSelection && layer==='source'} controller={props.interaction} onSelect={props.onText} onEdit={region => { const text = props.textRegions.find(item => item.id === region.id); if (text) props.onEditText(text); }} onCommit={props.onCommitRegion} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({ point, source: props.source })} onWheel={event => { event.preventDefault(); const bounds = host.current?.getBoundingClientRect(); if (bounds) props.controller.update(zoomAt(view, event.deltaY < 0 ? 1.11 : .9, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }, size, props, scale)); }} />}
-        {props.source === 'editing' && !view.peek && <div className="typography-overlay-clip" style={{ opacity: (props.layerOpacity?.typeset ?? 100) / 100, clipPath: props.onion ? `inset(0 0 0 ${view.split*100}%)` : undefined, pointerEvents: qol?.reorderMode ? 'none' : undefined }}><TypographyOverlay {...props.typography} overflowIds={qol?.overflowIds} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select' && !qol?.reorderMode} showSelection={props.showSelection && layer==='dialogue'} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({ point, source: props.source })} onWheel={event => { event.preventDefault(); const bounds = host.current?.getBoundingClientRect(); if (bounds) props.controller.update(zoomAt(view, event.deltaY < 0 ? 1.11 : .9, { x: event.clientX-bounds.left, y: event.clientY-bounds.top }, size, props, scale)); }} /></div>}
+        {!props.maskOnly && props.source === 'editing' && props.typography.visible && !view.peek && <div className="typography-overlay-clip" style={{ opacity: (props.layerOpacity?.typeset ?? 100) / 100, clipPath: props.onion ? `inset(0 0 0 ${view.split*100}%)` : undefined, pointerEvents: qol?.reorderMode ? 'none' : undefined }}><TypographyOverlay {...props.typography} overflowIds={qol?.overflowIds} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select' && !qol?.reorderMode} showSelection={props.showSelection && layer==='dialogue'} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({ point, source: props.source })} onWheel={event => { event.preventDefault(); const bounds = host.current?.getBoundingClientRect(); if (bounds) props.controller.update(zoomAt(view, event.deltaY < 0 ? 1.11 : .9, { x: event.clientX-bounds.left, y: event.clientY-bounds.top }, size, props, scale)); }} /></div>}
         {props.onion && <div className="onion-divider" role="slider" aria-label="Drag comparison divider" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(view.split * 100)} tabIndex={0} style={{ left: `${view.split * 100}%` }}
           onPointerDown={event => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); }}
           onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) { const bounds = host.current?.getBoundingClientRect(); if (bounds) props.controller.update({ split: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) }); } }}
@@ -279,6 +328,7 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
 export function CanvasWorkspace(props: {
   activeLayer: PaneProps['activeLayer']; controller: ViewportController; original: HTMLImageElement | null; working: HTMLImageElement | null; containers: HTMLImageElement | null; mask: HTMLImageElement | null;
   width: number; height: number; name: string; bubbles: Bubble[]; textRegions: TextRegion[]; selected: Set<string>; selectedTextId: string | null; tool: PaneProps['tool']; brushRadius: number; showRulers: boolean; showBoxes: boolean; showMask: boolean; showOriginal: boolean; showWorking: boolean;
+  pcdStage?: PcdStage; onPcdStage?: (stage: PcdStage) => void;
   layerOpacity?: LayerOpacity; eyedropperActive?: boolean; pureColor?: [number, number, number];
   bubbleStatuses?: Record<string, 'raw' | 'draft' | 'done' | 'error' | 'excluded'>;
   onCommitBubble: PaneProps['onCommitBubble']; onDeselect: () => void; detectionMode: DetectionMode; interaction: RegionInteraction; editable: boolean; showRegions: boolean; showSelection: boolean; onEditText: PaneProps['onEditText']; onCommitRegion: PaneProps['onCommitRegion']; onGesture: PaneProps['onGesture'];
@@ -290,17 +340,36 @@ export function CanvasWorkspace(props: {
   const size = useSize(host);
   const view = useSyncExternalStore(props.controller.subscribe, props.controller.getSnapshot);
   const qol = useQolCanvas();
+  const activeStage: PcdStage = props.pcdStage ?? 'final';
   const rulerSize = props.showRulers ? 20 : 0;
   const area = { width: Math.max(1, (view.mode === 'dual' ? (size.width - 1) / 2 : size.width) - rulerSize), height: Math.max(1, size.height - 27 - rulerSize) };
   const scale = fitScale(area, props, view.fit, view.zoom);
   useEffect(() => { props.controller.updateMetrics({ ...area, imageWidth: props.width, imageHeight: props.height, scale }); }, [area.width, area.height, props.controller, props.width, props.height, scale]);
   useEffect(() => { const cancel = () => { if (props.controller.getSnapshot().peek) props.controller.update({ peek: false }); }; window.addEventListener('blur', cancel); return () => window.removeEventListener('blur', cancel); }, [props.controller]);
   const common = { detectionMode: props.detectionMode, activeLayer: props.activeLayer, onCommitBubble: props.onCommitBubble, onDeselect: props.onDeselect, typography: props.typography, interaction: props.interaction, editable: props.editable, showRegions: props.showRegions, showSelection: props.showSelection, onEditText: props.onEditText, onCommitRegion: props.onCommitRegion, onGesture: props.onGesture, controller: props.controller, width: props.width, height: props.height, scale, bubbles: props.bubbles, textRegions: props.textRegions, selected: props.selected, selectedTextId: props.selectedTextId, tool: props.tool, brushRadius: props.brushRadius, showRulers: props.showRulers, showBoxes: props.showBoxes, containers: props.containers, bubbleStatuses: props.bubbleStatuses, layerOpacity: props.layerOpacity, eyedropperActive: props.eyedropperActive, pureColor: props.pureColor, onBrushRadiusChange: props.onBrushRadiusChange, onSampleColor: props.onSampleColor, onBubble: props.onBubble, onText: props.onText, onRect: props.onRect, onEscape: () => document.getElementById('canvas-zoom-out')?.focus() };
+  const rightTitle =
+    view.mode === 'onion'
+      ? 'ONION-SKIN COMPARISON'
+      : activeStage === 'original'
+        ? 'ORIGINAL (RAW INPUT)'
+        : activeStage === 'mask'
+          ? 'DETECTION MASK (CV)'
+          : activeStage === 'cleaned'
+            ? 'CLEANED ONLY (INPAINTED)'
+            : 'TRANSLATED (FINAL)';
+  const rightImage =
+    activeStage === 'original'
+      ? (props.showOriginal ? props.original : null)
+      : activeStage === 'mask'
+        ? null
+        : (props.showWorking ? props.working : null);
+  const rightComparison = activeStage === 'mask' ? null : (props.showOriginal ? props.original : null);
+  const rightTypography = activeStage === 'final' ? props.typography : { ...props.typography, visible: false };
   return <>
     {view.mode === 'onion' && <div className="onion-controls"><label>Onion-Skin Comparison<input aria-label="Onion-Skin divider" type="range" min="0" max="100" value={Math.round(view.split * 100)} onChange={event => props.controller.update({ split: Number(event.target.value) / 100 })} /></label><span>Original ← → Editing</span></div>}
     <div className={`dual-canvas viewport-panes mode-${view.mode}`} ref={host} role="region" aria-label={`Page canvas: ${props.name}`}>
       {view.mode === 'dual' && <CanvasPane {...common} title="ORIGINAL" source="original" image={props.showOriginal ? props.original : null} comparison={null} mask={null} showMask={false} onion={false} />}
-      <CanvasPane {...common} title={view.mode === 'onion' ? 'ONION-SKIN COMPARISON' : 'TRANSLATED'} source="editing" image={props.showWorking ? props.working : null} comparison={props.showOriginal ? props.original : null} mask={props.mask} showMask={props.showMask} onion={view.mode === 'onion'} onBrush={props.onBrush} />
+      <CanvasPane {...common} title={rightTitle} source="editing" image={rightImage} comparison={rightComparison} mask={props.mask} maskOnly={activeStage === 'mask'} showMask={activeStage === 'mask' ? true : props.showMask} typography={rightTypography} onion={view.mode === 'onion'} onBrush={props.onBrush} />
       {qol?.reorderMode && (
         <div className="reorder-hud-banner" role="status" aria-live="polite">
           <span>Reorder Mode: Click bubbles in reading order</span>
@@ -309,7 +378,7 @@ export function CanvasWorkspace(props: {
           <button type="button" className="reorder-hud-done" onClick={qol.onFinishReorder}>Finish</button>
         </div>
       )}
-      <FloatingCanvasToolbar controller={props.controller} boxOps={qol?.boxOpsNode} />
+      <FloatingCanvasToolbar controller={props.controller} boxOps={qol?.boxOpsNode} pcdStage={activeStage} onPcdStage={props.onPcdStage} />
     </div>
   </>;
 }

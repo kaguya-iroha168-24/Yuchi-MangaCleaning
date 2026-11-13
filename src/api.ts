@@ -16,7 +16,7 @@ export type ExportPreflight = { code: 'typesetting_preflight'; message: string; 
 export type Job = { id: string; type: string; status: string; progress: number; cancelRequested: boolean; stage?: string; editingAllowed?: boolean; currentPageId?: string; message?: string; error?: string; result?: Record<string, unknown> };
 export type State = { schema: number; document: DocumentState | null; job: Job | null; chapter?: ChapterState | null; imagesChanged?: boolean };
 export type Preview = { id: string; revision: number; maskPixels: number; analysis: Record<string, unknown>; bubbleId: string | null; textRegionId?: string | null };
-export type ChapterPage = { id: string; name: string; width: number; height: number; revision: number; dirty: boolean; saved?: boolean; bubbles: number; thumbnail: string };
+export type ChapterPage = { id: string; name: string; width: number; height: number; revision: number; dirty: boolean; saved?: boolean; bubbles: number; cleaned?: boolean; translated?: boolean; thumbnail: string };
 export type ChapterState = { id: string; activePageId: string; dirty: boolean; savedPath: string | null; pages: ChapterPage[] };
 
 export interface DeviceTelemetry {
@@ -187,7 +187,18 @@ export class Api {
     const response = await this.send(`/v1/export/${kind}`);
     const header = response.headers.get('content-disposition') ?? '';
     const matched = /filename="?([^";]+)"?/.exec(header);
-    const filename = matched?.[1] ?? `yuchi-labs.${kind === 'project' ? 'mangaclean' : kind}`;
+    const filename = matched?.[1] ?? `yuchi.${kind === 'project' ? 'mangaclean' : kind}`;
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  async exportZip(kind: 'png' | 'jpeg' = 'png'): Promise<void> {
+    const response = await this.send(`/v1/export/zip?kind=${encodeURIComponent(kind)}`);
+    const header = response.headers.get('content-disposition') ?? '';
+    const matched = /filename="?([^";]+)"?/.exec(header);
+    const filename = matched?.[1] ?? `yuchi-pages.zip`;
     const url = URL.createObjectURL(await response.blob());
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename;
     document.body.appendChild(anchor); anchor.click(); anchor.remove();

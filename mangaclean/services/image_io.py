@@ -12,13 +12,18 @@ from mangaclean.core.mask_processor import validate_image
 
 MAX_PIXELS = 24_000_000
 MAX_FILE_BYTES = 100 * 1024 * 1024
-FORMATS = {'.png', '.jpg', '.jpeg'}
+FORMATS = {'.png', '.jpg', '.jpeg', '.webp'}
 
 
 def _dimensions(data: bytes) -> tuple[int, int]:
-    """Inspect PNG/JPEG dimensions before allocating the decoded image."""
+    """Inspect PNG/JPEG/WebP dimensions before allocating the decoded image."""
     if data.startswith(b'\x89PNG\r\n\x1a\n') and len(data) >= 24:
         return struct.unpack('>II', data[16:24])
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(data)) as im:
+            return im.size
     if data.startswith(b'\xff\xd8'):
         offset = 2
         while offset + 4 <= len(data):
@@ -41,14 +46,14 @@ def _dimensions(data: bytes) -> tuple[int, int]:
                 height, width = struct.unpack('>HH', data[offset + 3:offset + 7])
                 return width, height
             offset += length
-    raise ValueError('This file is not a readable PNG or JPEG image.')
+    raise ValueError('This file is not a readable PNG, JPEG, or WebP image.')
 
 
 def read_image(path: str | Path) -> np.ndarray:
-    """Read Unicode paths; normalize grayscale/16-bit/transparent PNG to BGR8."""
+    """Read Unicode paths; normalize grayscale/16-bit/transparent images to BGR8."""
     source = Path(path)
     if source.suffix.lower() not in FORMATS:
-        raise ValueError('Choose a PNG or JPEG image.')
+        raise ValueError('Choose a PNG, JPEG, or WebP image.')
     if source.stat().st_size > MAX_FILE_BYTES:
         raise ValueError('The file exceeds 100 MB. Please use a smaller source.')
     data = source.read_bytes()

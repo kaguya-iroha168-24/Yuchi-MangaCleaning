@@ -28,6 +28,14 @@ class ScanRequest(BaseModel):
     skip_ocr: bool=False
     output_mode: Literal['clean', 'overlay']='clean'
     include_free_text: bool=True
+    inpaint_method: Literal['auto', 'telea', 'opencv', 'lama']='auto'
+
+
+def _resolve_inpaint_method(name: str | None) -> str:
+    val = (name or 'auto').strip().lower()
+    if val in ('telea', 'opencv', 'opencv_telea'):
+        return TELEA
+    return AUTO
 
 
 def bubble_text_rect(bubble):
@@ -109,6 +117,8 @@ def register(namespace):
                                 if store.job and store.job['id'] == job:
                                     store.job.update(message=f'{action_label} · ({global_idx}/{global_total})…', progress=base_progress + page_slice * 0.30)
 
+                        clean_method = _resolve_inpaint_method(getattr(payload, 'inpaint_method', 'auto'))
+                        text_mask_accum = np.zeros(working_img.shape[:2], np.uint8)
                         working_changed = False
                         if not artwork_locked and total_regions > 0:
                             for reg_idx, region in enumerate(graph.text_regions, 1):
@@ -139,7 +149,8 @@ def register(namespace):
                                 try:
                                     mask, interior = prepare_text_selection(working_img, rect, bubble=linked_bubble)
                                     if cv2.countNonZero(mask) > 0:
-                                        res = restore_text(working_img, mask, method=AUTO, radius=2.0, interior=interior)
+                                        text_mask_accum |= mask
+                                        res = restore_text(working_img, mask, method=clean_method, radius=2.0, interior=interior)
                                         if res.changed_pixels > 0:
                                             working_img = res.image
                                             working_changed = True
@@ -147,18 +158,23 @@ def register(namespace):
                                     pass
 
                         with store.lock:
+                            check(job, page_id)
+                            doc = store.require()
                             graph_changed = (graph != doc.region_graph)
-                            if working_changed or graph_changed:
+                            mask_found = bool(np.any(text_mask_accum))
+                            if working_changed or graph_changed or mask_found:
                                 keys_to_capture = []
                                 if graph_changed:
                                     keys_to_capture.append('region_graph')
                                 if working_changed:
                                     keys_to_capture.append('working')
-                                store.capture(tuple(keys_to_capture))
+                                store.capture(tuple(keys_to_capture) if keys_to_capture else None)
                                 if graph_changed:
                                     doc.region_graph = graph
                                 if working_changed:
                                     doc.working = working_img
+                                if mask_found:
+                                    doc.text_clean_mask = text_mask_accum if doc.text_clean_mask is None else (doc.text_clean_mask | text_mask_accum)
                                 doc.revision += 1
                                 doc.dirty = True
                                 store.preview = None
@@ -274,7 +290,7 @@ def register(namespace):
                             doc.revision += 1; doc.dirty = True; store.preview = None
                         if payload.automatic_clean:
                             store.job.update(stage='clean',editingAllowed=False,message=f'Processing page {page_number+1} of {len(ids)} · cleaning')
-                            summary=clean_page(m,lambda:check(job,page_id))
+                            summary=clean_page(m,lambda:check(job,page_id), method=_resolve_inpaint_method(getattr(payload, 'inpaint_method', 'auto')))
                             cleaned+=len(summary['cleanedIds']);skipped+=len(summary['skipped']);already+=len(summary['alreadyProcessedIds'])
                             page_results.append(dict(pageId=page_id,cleaned=len(summary['cleanedIds']),skipped=len(summary['skipped']),alreadyProcessed=len(summary['alreadyProcessedIds'])))
                             if summary.get('failure'):record_failure(page_id,RuntimeError(summary['failure']))

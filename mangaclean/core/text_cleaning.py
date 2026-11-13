@@ -133,7 +133,8 @@ def restore_text(image: np.ndarray, mask: np.ndarray, method: str = TELEA,
         output[mask > 0] = background
     elif method in (TELEA, NS):
         # Use radius <= 2.0 to eliminate PDE fluid streaks and avoid pulling distant borders
-        output = inpaint(image, mask, min(radius, 2.0), flag=cv2.INPAINT_TELEA)
+        flag = cv2.INPAINT_NS if method == NS else cv2.INPAINT_TELEA
+        output = inpaint(image, mask, min(radius, 2.0), flag=flag)
     else:
         raise ValueError(f'Unsupported restoration method: {method}')
     difference = cv2.absdiff(output, image)

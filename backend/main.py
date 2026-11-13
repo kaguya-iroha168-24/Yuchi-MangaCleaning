@@ -109,6 +109,7 @@ class Document:
     saved_path: str | None = None
     revision: int = 0
     composition: dict = field(default_factory=dict)
+    text_clean_mask: np.ndarray | None = None
 
     def snapshot(self) -> dict:
         return dict(source=self.source, clean=self.working if self.revision or self.project_name else None,
@@ -198,7 +199,7 @@ def check_idle(editing=False) -> None:
 
 async def bounded_upload(upload: UploadFile, limit: int) -> Path:
     suffix = Path(upload.filename or "").suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".mangaclean"}:
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mangaclean"}:
         raise HTTPException(400, "Format berkas tidak didukung.")
     folder = CACHE / "uploads"
     folder.mkdir(parents=True, exist_ok=True)
@@ -308,6 +309,44 @@ async def open_file(request: Request, file: UploadFile):
         path.unlink(missing_ok=True)
 
 
+def render_detection_mask(doc: Document) -> np.ndarray:
+    """Build a binary segmentation/inpainting mask (255=foreground text/clean region, 0=bg)."""
+    h, w = doc.source.shape[:2]
+    combined = np.zeros((h, w), np.uint8)
+    if getattr(doc, "mask", None) is not None and doc.mask.shape == (h, w):
+        combined |= np.where(doc.mask > 0, 255, 0).astype(np.uint8)
+    text_mask = getattr(doc, "text_clean_mask", None)
+    if text_mask is not None and text_mask.shape == (h, w):
+        combined |= np.where(text_mask > 0, 255, 0).astype(np.uint8)
+    for bubble in doc.bubbles:
+        if bubble.provenance.get("excluded"):
+            continue
+        bx, by, bw, bh = bubble.rect
+        x0, y0 = max(0, bx), max(0, by)
+        x1, y1 = min(w, bx + bw), min(h, by + bh)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        applied = getattr(bubble, "last_applied_mask", None)
+        if applied is not None and applied.shape[:2] == (bh, bw):
+            patch = applied[y0 - by : y1 - by, x0 - bx : x1 - bx]
+            combined[y0:y1, x0:x1] |= np.where(patch > 0, 255, 0).astype(np.uint8)
+        elif bubble.segmentation is not None and bubble.segmentation.shape[:2] == (bh, bw):
+            seg = bubble.segmentation[y0 - by : y1 - by, x0 - bx : x1 - bx]
+            crop = doc.source[y0:y1, x0:x1]
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+            ink = ((gray < 185) & (seg > 0)).astype(np.uint8) * 255
+            combined[y0:y1, x0:x1] |= ink
+    if not np.any(combined) and doc.region_graph and doc.region_graph.text_regions:
+        gray_src = cv2.cvtColor(doc.source, cv2.COLOR_BGR2GRAY) if doc.source.ndim == 3 else doc.source
+        for region in doc.region_graph.text_regions:
+            rx, ry, rw, rh = region.rect
+            x0, y0 = max(0, rx), max(0, ry)
+            x1, y1 = min(w, rx + rw), min(h, ry + rh)
+            if x1 > x0 and y1 > y0:
+                combined[y0:y1, x0:x1] |= np.where(gray_src[y0:y1, x0:x1] < 185, 255, 0).astype(np.uint8)
+    return combined
+
+
 @app.get("/v1/image/{kind}")
 def image(kind: str, request: Request):
     require_auth(request.headers.get("authorization"))
@@ -340,7 +379,7 @@ def image(kind: str, request: Request):
         elif kind == "composite":
             try: payload = encode_png(composite_page(doc))
             except (ValueError, TypesettingUnavailable) as error: raise HTTPException(422, str(error)) from error
-        elif kind == "mask": payload = encode_png(doc.mask)
+        elif kind == "mask": payload = encode_png(render_detection_mask(doc))
         elif kind == "containers":
             overlay = np.zeros((*doc.source.shape[:2], 4), np.uint8)
             for bubble in doc.bubbles:
@@ -1659,31 +1698,6 @@ def persist(kind: str, request: Request):
                 "revision": doc.revision, "verified": True, "state": public_state()}
 
 
-@app.get("/v1/export/{kind}")
-def export(kind: str, request: Request):
-    require_auth(request.headers.get("authorization"))
-    with store.lock:
-        check_idle(); doc = store.require()
-        folder = CACHE / "exports"; folder.mkdir(exist_ok=True)
-        if kind == "project":
-            name = Path(doc.source_name).stem + ".mangaclean"
-            path = folder / f"{uuid4().hex}.mangaclean"
-            try: save_project(path, deepcopy(doc.snapshot()))
-            except ValueError as error: raise HTTPException(422, str(error)) from error
-            # Browser downloads cannot prove the user actually saved the file.
-            media = "application/octet-stream"
-        elif kind in {"png", "jpeg"}:
-            require_export_ready(doc)
-            extension = ".png" if kind == "png" else ".jpg"
-            name = Path(doc.source_name).stem + "-clean" + extension
-            path = folder / f"{uuid4().hex}{extension}"
-            try: write_verified_image(path, composite_page(doc))
-            except (OSError, ValueError, TypesettingUnavailable) as error: raise HTTPException(422, str(error)) from error
-            media = "image/png" if kind == "png" else "image/jpeg"
-        else: raise HTTPException(404, "Format ekspor tidak didukung.")
-        return FileResponse(path, media_type=media, filename=name, background=BackgroundTask(path.unlink, missing_ok=True))
-
-
 @app.get("/v1/export/default-dir")
 def export_default_dir(request: Request):
     require_auth(request.headers.get("authorization"))
@@ -1765,6 +1779,32 @@ from backend.workflow import register as register_workflow
 register_workflow(globals())
 from backend.translation import register as register_translation
 register_translation(globals())
+
+
+@app.get("/v1/export/{kind}")
+def export(kind: str, request: Request):
+    require_auth(request.headers.get("authorization"))
+    with store.lock:
+        check_idle(); doc = store.require()
+        folder = CACHE / "exports"; folder.mkdir(exist_ok=True)
+        if kind == "project":
+            name = Path(doc.source_name).stem + ".mangaclean"
+            path = folder / f"{uuid4().hex}.mangaclean"
+            try: save_project(path, deepcopy(doc.snapshot()))
+            except ValueError as error: raise HTTPException(422, str(error)) from error
+            # Browser downloads cannot prove the user actually saved the file.
+            media = "application/octet-stream"
+        elif kind in {"png", "jpeg"}:
+            require_export_ready(doc)
+            extension = ".png" if kind == "png" else ".jpg"
+            name = Path(doc.source_name).stem + "-clean" + extension
+            path = folder / f"{uuid4().hex}{extension}"
+            try: write_verified_image(path, composite_page(doc))
+            except (OSError, ValueError, TypesettingUnavailable) as error: raise HTTPException(422, str(error)) from error
+            media = "image/png" if kind == "png" else "image/jpeg"
+        else: raise HTTPException(404, "Format ekspor tidak didukung.")
+        return FileResponse(path, media_type=media, filename=name, background=BackgroundTask(path.unlink, missing_ok=True))
+
 
 if __name__ == "__main__":
     main()
