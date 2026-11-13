@@ -22,7 +22,6 @@ export type PcdStage = 'original' | 'mask' | 'cleaned' | 'final';
 
 export function FloatingCanvasToolbar({
   controller,
-  boxOps,
   pcdStage = 'final',
   onPcdStage,
 }: {
@@ -31,21 +30,30 @@ export function FloatingCanvasToolbar({
   pcdStage?: PcdStage;
   onPcdStage?: (stage: PcdStage) => void;
 }) {
-  const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const { scale } = useSyncExternalStore(controller.subscribeMetrics, controller.getMetrics);
+  const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const { scale } = useSyncExternalStore(controller.subscribeMetrics, controller.getMetrics, controller.getMetrics);
   const stages: Array<{ id: PcdStage; label: string; title: string }> = [
-    { id: 'original', label: 'Original', title: 'Stage 1: Raw Input Image' },
-    { id: 'mask', label: 'Detection Mask', title: 'Stage 2: CV Segmentation & Inpainting Mask' },
-    { id: 'cleaned', label: 'Cleaned Only', title: 'Stage 3: Inpainted Background Only' },
-    { id: 'final', label: 'Cleaned + Text', title: 'Stage 4: Final Translation Overlay' },
+    { id: 'original', label: 'Raw', title: 'Stage 1: Raw Input Image' },
+    { id: 'mask', label: 'Mask', title: 'Stage 2: CV Segmentation & Inpainting Mask' },
+    { id: 'cleaned', label: 'Clean', title: 'Stage 3: Inpainted Background Only' },
+    { id: 'final', label: 'Final', title: 'Stage 4: Final Translation Overlay' },
   ];
+  const isDual = view.mode === 'dual';
   return <aside className="floating-canvas-pill" role="toolbar" aria-label="Canvas viewport and pipeline stage controls" onPointerDown={event => event.stopPropagation()}>
-    <div className="pill-group pill-zoom">
-      <button type="button" className="pill-btn" title="Zoom out (−)" aria-label="Zoom out" onClick={() => controller.zoomBy(1 / 1.2)}>−</button>
-      <button type="button" className="pill-btn pill-readout" title="Reset zoom to 100%" onClick={() => controller.actualScale(1.0)}>{Math.round(scale * 100)}%</button>
-      <button type="button" className="pill-btn" title="Zoom in (+)" aria-label="Zoom in" onClick={() => controller.zoomBy(1.2)}>+</button>
-      <button type="button" className="pill-btn pill-fit" title="Fit to page" aria-label="Fit to page" onClick={() => controller.fit('page')}>Fit</button>
-    </div>
+    <button
+      type="button"
+      className={`pill-btn ${isDual ? 'active' : ''}`}
+      title={isDual ? 'Split Dual-Canvas View (Click for Single)' : 'Single Focus View (Click for Split Dual-Canvas)'}
+      aria-label={isDual ? 'Switch to Single Focus View' : 'Switch to Split Dual-Canvas'}
+      aria-pressed={isDual}
+      onClick={() => controller.update({ mode: isDual ? 'single' : 'dual', peek: false })}
+    >
+      {isDual ? <DualCanvasSplitIcon size={12} /> : (
+        <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+      )}
+    </button>
     {onPcdStage && (
       <>
         <div className="pill-separator" />
@@ -66,10 +74,11 @@ export function FloatingCanvasToolbar({
       </>
     )}
     <div className="pill-separator" />
-    <div className="pill-group pill-modes">
-      <button type="button" className={`pill-btn ${view.mode === 'dual' ? 'active' : ''}`} title="Synchronized Dual Canvas" aria-pressed={view.mode === 'dual'} onClick={() => controller.update({ mode: 'dual', peek: false })}><DualCanvasSplitIcon size={12} /><span>Split</span></button>
-      <button type="button" className={`pill-btn ${view.mode === 'single' ? 'active' : ''}`} title="Single Focus View" aria-pressed={view.mode === 'single'} onClick={() => controller.update({ mode: 'single', peek: false })}>Single</button>
-      <button type="button" className={`pill-btn ${view.mode === 'onion' ? 'active' : ''}`} title="Onion Skin Comparison" aria-pressed={view.mode === 'onion'} onClick={() => controller.update({ mode: 'onion', peek: false })}>Onion</button>{boxOps}
+    <div className="pill-group pill-zoom">
+      <button type="button" className="pill-btn" title="Zoom out (−)" aria-label="Zoom out" onClick={() => controller.zoomBy(1 / 1.2)}>−</button>
+      <button type="button" className="pill-btn pill-readout" title="Reset zoom to 100%" onClick={() => controller.actualScale(1.0)}>{Math.round(scale * 100)}%</button>
+      <button type="button" className="pill-btn" title="Zoom in (+)" aria-label="Zoom in" onClick={() => controller.zoomBy(1.2)}>+</button>
+      <button type="button" className="pill-btn pill-fit" title="Fit to page" aria-label="Fit to page" onClick={() => controller.fit('page')}>Fit</button>
     </div>
   </aside>;
 }

@@ -399,11 +399,11 @@
   text-overflow: ellipsis;
 }
 
-/* Right Inspector Dock (Locked 320px) */
+/* Right Inspector Dock (Locked 280px) */
 .right-dock-container {
-  width: var(--studio-inspector-width, 320px) !important;
-  min-width: var(--studio-inspector-width, 320px) !important;
-  max-width: var(--studio-inspector-width, 320px) !important;
+  width: var(--studio-inspector-width, 280px) !important;
+  min-width: var(--studio-inspector-width, 280px) !important;
+  max-width: var(--studio-inspector-width, 280px) !important;
   flex: none;
   background: var(--studio-panel);
   border-inline-start: 1px solid var(--studio-border);

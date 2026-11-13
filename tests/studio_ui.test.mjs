@@ -72,19 +72,25 @@ test('Scan and Save shortcuts cannot collide', () => {
   assert.equal(keys.resolveStudioShortcut(event('z', { metaKey: true, shiftKey: true })), 'redo');
 });
 
-test('1. Scan & Clean and 2. Translate share Current Page / All Pages pipeline scope', () => {
+test('Icon-only Scan & Clean and Translate share compact 1P / All pipeline scope and show spinner state', () => {
   const scopes = [];
   const props = { document: { sourceName: 'page_001.png' }, canScan: true, onOpen() {}, onSave() {}, onExport() {}, onUndo() {}, onRedo() {}, onSettings() {}, onToggleAll() {}, onProcess() {}, onClean() {}, canClean: false, overlayMode: false, detectionMode: 'bubble', onTranslate: scope => scopes.push(scope), busy: false };
-  const render = (pageCount, detectAll = false) => renderToStaticMarkup(React.createElement(ui.StudioHeader, { ...props, pageCount, detectAll }));
-  assert.match(render(14), /1\. Scan &amp; Clean/);
-  assert.match(render(14), /2\. Translate/);
-  assert.match(render(14, true), /All Pages/);
-  assert.match(render(1), /<button[^>]*disabled=""[^>]*title="Apply Scan &amp; Translate to all pages in this chapter"[^>]*>All Pages<\/button>/);
+  const render = (pageCount, detectAll = false, extra = {}) => renderToStaticMarkup(React.createElement(ui.StudioHeader, { ...props, pageCount, detectAll, ...extra }));
+  assert.match(render(14), /title="Scan &amp; Clean \(Detect \+ Inpaint\)"/);
+  assert.match(render(14), /title="Translate \(AI Translation\)"/);
+  assert.match(render(14), />1P</);
+  assert.match(render(14, true), />All</);
+  assert.doesNotMatch(render(14), /1\. Scan &amp; Clean/);
+  assert.doesNotMatch(render(14), /2\. Translate/);
+  assert.doesNotMatch(render(14), /PCD Pipeline/);
+  assert.match(render(1), /<button[^>]*disabled=""[^>]*aria-label="All Pages"[^>]*>All<\/button>/);
+  assert.match(render(14, false, { scanBusy: true }), /animate-spin/);
+  assert.match(render(14, false, { translateBusy: true }), /animate-spin/);
 
   const elements = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(elements)] : [];
   for (const [pageCount, detectAll] of [[14, false], [14, true], [1, true]]) {
     const translateBtn = elements(ui.StudioHeader({ ...props, pageCount, detectAll })).find(node =>
-      node.type === 'button' && node.props.title?.startsWith('Translate & Render overlay'),
+      node.type === 'button' && node.props.title === 'Translate (AI Translation)',
     );
     translateBtn.props.onClick();
   }
@@ -171,4 +177,39 @@ test('EngineStatusBar displays active bubble label, image dimensions, and connec
   assert.match(render(doc), /800×1200px/);
   assert.match(render(null, true), />Ready<\/span>/);
   assert.match(render(null, false), />Disconnected<\/span>/);
+});
+
+test('FloatingCanvasToolbar renders compact single/dual toggle, Raw/Mask/Clean/Final stages, and zoom controls without box ops', async () => {
+  let mode = 'dual';
+  const controller = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ mode, peek: false }),
+    subscribeMetrics: () => () => {},
+    getMetrics: () => ({ scale: 0.59 }),
+    update: next => { if (next.mode) mode = next.mode; },
+    zoomBy() {},
+    actualScale() {},
+    fit() {},
+  };
+  const cw = await load('../src/components/CanvasWorkspace.tsx', {
+    'react-konva': { Stage: () => null, Layer: () => null, Image: () => null, Rect: () => null, Line: () => null, Group: () => null, Circle: () => null },
+    './TextRegionOverlay': { TextRegionOverlay: () => null },
+    './Typography': { TypographyOverlay: () => null },
+    '../ui/selection': { bubbleAt: () => null, selectionLayer: () => null },
+    '../ui/qolContext': { useQolCanvas: () => null },
+    '../ui/viewport': { ViewportController: class {}, fitScale: () => 1, imageOffset: () => ({ x: 0, y: 0 }), roundedImageRect: () => ({ x: 0, y: 0, width: 1, height: 1 }), toImage: () => ({ x: 0, y: 0 }), visibleImageRect: () => ({ x: 0, y: 0, width: 1, height: 1 }), zoomAt: () => ({}) },
+  });
+  const html = renderToStaticMarkup(React.createElement(cw.FloatingCanvasToolbar, {
+    controller,
+    pcdStage: 'final',
+    onPcdStage() {},
+  }));
+  assert.match(html, />Raw</);
+  assert.match(html, />Mask</);
+  assert.match(html, />Clean</);
+  assert.match(html, />Final</);
+  assert.match(html, />59%</);
+  assert.match(html, />Fit</);
+  assert.match(html, /Switch to Single Focus View/);
+  assert.doesNotMatch(html, />(Sort RTL|# Reorder|Merge|Split|Onion|Detection Mask|Cleaned Only|Cleaned \+ Text)</);
 });

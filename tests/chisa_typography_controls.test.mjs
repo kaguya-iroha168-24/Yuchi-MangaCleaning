@@ -168,7 +168,7 @@ test('centering uses linked bubble, otherwise page; bounds stay valid and unknow
   }finally{h.session.dispose();}
 });
 
-test('actual Inspector buttons route case, Shift nudges and centering to selected Dialogue; disabled state is explicit',async()=>{
+test('4-row Inspector controls route style, alignment, size slider, auto-fit and color pickers cleanly; disabled state is explicit',async()=>{
   const h=setup();try{
     const jsx={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props}),Fragment:'fragment'};
     const react={useEffect(){},useMemo:fn=>fn(),useRef:value=>({current:value}),useState:value=>[typeof value==='function'?value():value,()=>{}],useSyncExternalStore:(_subscribe,get)=>get()};
@@ -178,30 +178,28 @@ test('actual Inspector buttons route case, Shift nudges and centering to selecte
     const render=disabled=>component.namespace.TypographyControls({api:null,session:h.session,selected:h.document.dialogues[0],disabled,onDelete(){},sourceControls:null});
     const nodes=tree=>!tree||typeof tree!=='object'?[]:[tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)];
     const button=(label,disabled=false)=>nodes(render(disabled)).find(n=>n.type==='button'&&(n.props['aria-label']===label||n.props.children===label));
-    assert.ok(button('Uppercase dialogue'));button('Uppercase dialogue').props.onClick();await h.session.flush();
-    assert.equal(h.document.dialogues[0].text,'MIMPIKU MALAM ITU\nKAKTUS!');
-    button('Nudge dialogue right').props.onClick({shiftKey:true});await h.session.flush();assert.equal(h.document.dialogues[0].x,20);
-    const center=nodes(render(false)).find(n=>n.type==='button'&&n.props.title?.startsWith('Center within'));
-    assert.ok(center);center.props.onClick();await h.session.flush();assert.equal(h.document.dialogues[0].x,120);
-    assert.equal(button('Uppercase dialogue',true).props.disabled,true);
+    const input=(label,disabled=false)=>nodes(render(disabled)).find(n=>n.type==='input'&&n.props['aria-label']===label);
+    assert.equal(button('Bold text',true).props.disabled,true);
     assert.equal(button('Align center').props['aria-pressed'],true);
     button('Align right').props.onClick();await h.session.flush();
     assert.equal(h.document.dialogues[0].alignment,'right');
     assert.equal(button('Align right').props['aria-pressed'],true);
+    button('Italic text').props.onClick();await h.session.flush();
+    assert.equal(h.document.dialogues[0].style.italic,true);
     assert.equal(button('Auto Fit to Bubble').props['aria-pressed'],true);
     button('Auto Fit to Bubble').props.onClick();await h.session.flush();
     assert.equal(h.document.dialogues[0].auto_fit,false);
     assert.equal(button('Auto Fit to Bubble').props['aria-pressed'],false);
-    button('Auto Width').props.onClick();await h.session.flush();
-    assert.equal(h.document.dialogues[0].style.auto_width,true);
-    const colorElement=()=>nodes(render(false)).find(n=>n.type?.name==='TextColor');
-    const pickButton=()=>nodes(colorElement().type(colorElement().props)).find(n=>n.props?.['aria-label']==='Pick text color from screen');
-    context.window={EyeDropper:class{async open(){return {sRGBHex:'#456789'};}}};
-    assert.ok(pickButton(),'actual screen color picker control is missing');
-    await pickButton().props.onClick();await h.session.flush();assert.equal(h.document.dialogues[0].color,'#456789');
-    context.window={EyeDropper:class{async open(){throw {name:'AbortError'};}}};
-    const count=h.commits.length;await pickButton().props.onClick();assert.equal(h.commits.length,count,'cancelling must not edit color');
-    context.window={};assert.equal(pickButton().props.disabled,true,'unavailable native API must not look functional');
+    input('Font size slider').props.onChange({target:{value:'30'}});await h.session.flush();
+    assert.equal(h.document.dialogues[0].size,30);
+    input('Typography text color').props.onChange({target:{value:'#456789'}});await h.session.flush();
+    assert.equal(h.document.dialogues[0].color,'#456789');
+    input('Typography stroke color').props.onChange({target:{value:'#abcdef'}});
+    input('Stroke width slider').props.onChange({target:{value:'3.5'}});await h.session.flush();
+    assert.equal(h.document.dialogues[0].style.stroke_color,'#abcdef');
+    assert.equal(h.document.dialogues[0].style.stroke_width,3.5);
+    assert.equal(button('Auto Width'),undefined,'decluttered UI must not render Auto Width');
+    assert.equal(button('Copy Style'),undefined,'decluttered UI must not render Copy Style');
     const emptyTree=component.namespace.TypographyControls({api:null,session:h.session,selected:null,disabled:false,onCreate(){assert.fail('must not auto-create dialogue');},onDelete(){assert.fail('must not delete');},sourceControls:null});
     const emptyNodes=nodes(emptyTree);
     const fieldsBox=emptyNodes.find(n=>typeof n.props?.className==='string'&&n.props.className.includes('typography-fields'));
@@ -209,13 +207,11 @@ test('actual Inspector buttons route case, Shift nudges and centering to selecte
     assert.match(fieldsBox.props.className,/\bis-disabled\b/);
     assert.equal(fieldsBox.props['aria-disabled'],true);
     const emptyButtons=emptyNodes.filter(n=>n.type==='button');
-    assert.ok(emptyButtons.length>=15,'all typography buttons must be rendered when no Dialogue is selected');
+    assert.equal(emptyButtons.length,6,'decluttered Typography studio renders exactly 6 control buttons');
     for(const btn of emptyButtons)assert.equal(btn.props.disabled,true,`button ${btn.props['aria-label']||btn.props.children} must be disabled when no Dialogue is selected`);
-    for(const numNode of emptyNodes.filter(n=>n.type?.name==='NativeNumber'))assert.equal(numNode.props.disabled,true,`NativeNumber ${numNode.props.label} must be disabled`);
-    for(const colNode of emptyNodes.filter(n=>n.type?.name==='TextColor'))assert.equal(colNode.props.disabled,true,`TextColor ${colNode.props.label||'Text color'} must be disabled`);
+    for(const inp of emptyNodes.filter(n=>n.type==='input'))assert.equal(inp.props.disabled,true,`input ${inp.props['aria-label']} must be disabled`);
     const commitsBefore=h.commits.length;
-    emptyButtons.find(n=>n.props['aria-label']==='Uppercase dialogue').props.onClick();
-    emptyButtons.find(n=>n.props['aria-label']==='Nudge dialogue right').props.onClick({shiftKey:false});
+    emptyButtons.find(n=>n.props['aria-label']==='Align right').props.onClick();
     await h.session.flush();
     assert.equal(h.commits.length,commitsBefore,'disabled controls with no selected Dialogue must not commit or mutate');
   }finally{h.session.dispose();}

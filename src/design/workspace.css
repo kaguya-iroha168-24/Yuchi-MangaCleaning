@@ -1,5 +1,5 @@
 /* Workspace layout and controls. Artwork uses the original image and render data. */
-:root { --studio-header-height:44px; --studio-inspector-width:320px; }
+:root { --studio-header-height:48px; --studio-inspector-width:280px; }
 body {min-width:720px;background:var(--studio-primary);color:var(--studio-text)}
 .app {font-size:13px;min-height:480px}
 @layer base {
@@ -67,30 +67,24 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .selection-properties .property-fields textarea {display:block;min-height:52px;height:54px;margin-top:3px}
 .selection-properties .property-fields details {margin:4px 0}
 .selection-properties .property-fields details>summary {padding:5px 0;font-size:12px}
-.selection-properties .typography-fields .control-pair {align-items:end}
-.selection-properties .typography-fields input[type=number],
-.selection-properties .typography-fields select {min-height:28px;width:100%;margin-top:3px}
-.selection-properties .typography-fields {gap:6px;margin-top:0}
-.selection-properties .typography-fields.is-disabled {opacity:.52}
+.selection-properties .type-row-style .type-quick-actions>button {display:inline-flex;align-items:center;justify-content:center;width:28px;min-width:28px;height:28px;min-height:28px;margin:0;padding:0;border-radius:5px}
+.floating-canvas-pill .pill-single-icon,.pill-single-icon {display:inline-block;width:11px;height:11px;border:1.5px solid currentColor;border-radius:2px}
+.selection-properties .typography-fields {gap:8px;margin-top:0;display:flex;flex-direction:column}
+.selection-properties .typography-fields.is-disabled {opacity:.48}
 .selection-properties .typography-fields :is(input,select,textarea):disabled {color:var(--studio-muted);cursor:not-allowed;opacity:.65}
-.type-size-row {display:grid;grid-template-columns:minmax(104px,1fr) minmax(0,1.2fr);gap:6px;align-items:center}
-.type-presets {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
-.type-format-row,.type-position {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
-.type-position>span,.type-color>span {color:var(--studio-muted);font-size:11px}
-.type-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-.selection-properties .typography-fields .size-stepper {gap:2px;align-items:center}
-.selection-properties .typography-fields .size-stepper>button {height:26px}
-.selection-properties .typography-fields :is(.type-quick-actions,.type-presets,.size-stepper,.type-color-controls)>button {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:26px;min-width:24px;margin:0;padding:3px 5px;border-radius:5px;font-size:11px}
-.selection-properties .typography-fields .type-presets>button {min-width:0;padding-inline:2px}
-.selection-properties .typography-fields .type-presets>button[aria-pressed=true] {background:var(--studio-accent);color:var(--studio-on-accent);border-color:var(--studio-accent)}
-.selection-properties .typography-fields label.type-number {display:flex;align-items:center;min-width:0;gap:4px;margin:0;padding:0 4px;border:1px solid var(--studio-border);border-radius:5px;background:var(--studio-elevated)}
-.type-number>span {display:flex;flex:none;color:var(--studio-muted)}
-.selection-properties .typography-fields .type-number input {min-height:24px;margin:0;padding:2px 0;border:0;background:transparent;text-align:center;appearance:textfield;font-variant-numeric:tabular-nums}
-.type-number input::-webkit-inner-spin-button,.type-number input::-webkit-outer-spin-button {appearance:none;margin:0}
-.type-color {display:grid;gap:3px;min-width:0}
-.type-color-controls {display:grid;grid-template-columns:24px minmax(0,1fr) 24px;gap:3px;align-items:center}
-.selection-properties .type-color-controls input {height:26px;min-width:0;padding:2px 3px;font-size:11px}
-.selection-properties .type-color-controls input[type=color] {height:26px;padding:2px}
+.type-row-font .font-browser {display:block}
+.type-row-font .font-browser > span {display:none}
+.type-row-font .font-browser > button {height:28px;min-height:28px;padding:0 8px;margin:0;font-size:12px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px}
+.type-autofit-btn {width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;padding:0!important;margin:0!important;background:var(--studio-elevated);border-color:var(--studio-line);color:var(--studio-muted)}
+.type-autofit-btn[aria-pressed='true'] {background:var(--studio-accent);border-color:var(--studio-accent);color:var(--studio-on-accent)}
+.color-dot-control {display:block!important;position:relative;width:24px!important;height:24px!important;min-width:24px!important;min-height:24px!important;margin:0!important;border-radius:9999px;border:2px solid var(--studio-line);overflow:hidden;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+.color-dot-control:has(input:disabled) {opacity:.45;cursor:not-allowed}
+.color-dot-input {position:absolute;inset:0;width:100%!important;height:100%!important;opacity:0;cursor:pointer;padding:0!important;border:0!important;margin:0!important}
+.bubble-header-row {display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 0 6px;border-bottom:1px solid var(--studio-border)}
+.bubble-header-icon-btn {width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;padding:0!important;margin:0!important;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid var(--studio-line);background:var(--studio-elevated);color:var(--studio-text)}
+.bubble-header-icon-btn[aria-pressed='true'] {background:rgba(16,185,129,.18);border-color:#10B981;color:#34D399}
+.bubble-header-icon-btn.danger {color:#FCA5A5;border-color:rgba(239,68,68,.35)}
+.source-field-container #source-ocr-text {min-height:44px;height:44px;padding:6px 8px;line-height:1.35}
 .canvas-column {position:relative}
 .operation-overlay {position:absolute;inset:0;z-index:12;display:grid;place-items:center;background:var(--studio-scrim);pointer-events:none}
 .operation-card {display:grid;justify-items:center;gap:12px;width:min(340px,90%);padding:16px;border-radius:8px;background:var(--studio-panel);border:1px solid var(--studio-border);pointer-events:auto}
@@ -375,19 +369,26 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
 }
 .floating-canvas-pill {
   width: max-content;
-  max-width: calc(100% - 24px);
-  border-radius: 16px;
-  flex-wrap: wrap;
+  max-width: min(416px, calc(100% - 24px));
+  border-radius: 9999px;
+  flex-wrap: nowrap;
   justify-content: center;
+  gap: 2px;
+  padding: 3px 6px;
 }
 .floating-canvas-pill .pill-btn {
   white-space: nowrap;
+  min-height: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 .dock-panel {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px;
+  padding: 8px 10px;
   scrollbar-width: thin;
 }
 .canvas-box-ops {

@@ -3,18 +3,9 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  ArrowDownUp,
   Bold,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Italic,
-  LocateFixed,
-  MoveHorizontal,
-  Pipette,
   Scaling,
-  Type,
 } from 'lucide-react';
 import type { Api, Dialogue, DialogueStyle, FontEntry, LayerPatch, TypographyRender } from '../api';
 import { FontBrowser } from './FontBrowser';
@@ -159,189 +150,6 @@ export function TypographyOverlay(props: {
   );
 }
 
-function NativeNumber({
-  label,
-  value,
-  min,
-  max,
-  disabled,
-  onValue,
-  onCommit,
-  integer = true,
-  icon,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  disabled: boolean;
-  onValue: (value: number) => void;
-  onCommit: () => void;
-  integer?: boolean;
-  icon?: ReactNode;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  const focused = useRef(false);
-  const valid =
-    draft.trim() !== '' &&
-    Number.isFinite(Number(draft)) &&
-    (!integer || Number.isInteger(Number(draft))) &&
-    Number(draft) >= min &&
-    Number(draft) <= max;
-  useEffect(() => {
-    if (!focused.current) setDraft(String(value));
-  }, [value]);
-  return (
-    <label className={icon ? 'type-number' : undefined} title={icon ? label : undefined}>
-      {icon ? <span aria-hidden="true">{icon}</span> : label}
-      <input
-        aria-label={label}
-        type="number"
-        min={min}
-        max={max}
-        step={integer ? 1 : 'any'}
-        value={draft}
-        disabled={disabled}
-        aria-invalid={!valid}
-        onFocus={() => {
-          focused.current = true;
-        }}
-        onChange={event => {
-          const raw = event.target.value;
-          setDraft(raw);
-          const number = Number(raw);
-          if (raw.trim() && Number.isFinite(number) && (!integer || Number.isInteger(number)) && number >= min && number <= max) {
-            onValue(number);
-          }
-        }}
-        onBlur={() => {
-          focused.current = false;
-          if (!valid) setDraft(String(value));
-          onCommit();
-        }}
-      />
-    </label>
-  );
-}
-
-function TextColor({
-  value,
-  disabled,
-  onValue,
-  onCommit,
-  label = 'Text color',
-  swatches,
-}: {
-  value: string;
-  disabled: boolean;
-  onValue: (value: string) => void;
-  onCommit: () => void;
-  label?: string;
-  swatches?: string[];
-}) {
-  const [draft, setDraft] = useState(value);
-  const [picking, setPicking] = useState(false);
-  const [pickError, setPickError] = useState('');
-  const Picker =
-    typeof window === 'undefined'
-      ? undefined
-      : (window as Window & { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper;
-  useEffect(() => setDraft(value), [value]);
-  const valid = /^#[0-9a-f]{6}$/i.test(draft);
-  return (
-    <div className="type-color" role="group" aria-label={label}>
-      <div className="flex items-center justify-between gap-1">
-        <span>{label}</span>
-        {swatches && swatches.length > 0 && (
-          <div className="flex items-center gap-1">
-            {swatches.map(hex => (
-              <button
-                key={hex}
-                type="button"
-                disabled={disabled}
-                aria-label={`${label} swatch ${hex}`}
-                title={`Apply ${hex}`}
-                onClick={() => {
-                  onValue(hex);
-                  onCommit();
-                }}
-                style={{
-                  width: 14,
-                  height: 14,
-                  minWidth: 14,
-                  minHeight: 14,
-                  padding: 0,
-                  borderRadius: 3,
-                  background: hex,
-                  border: value.toLowerCase() === hex.toLowerCase() ? '2px solid #E11D48' : '1px solid #3F4656',
-                }}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="type-color-controls">
-        <input
-          aria-label={`Typography ${label.toLowerCase()}`}
-          title={label}
-          type="color"
-          value={value}
-          disabled={disabled}
-          onChange={event => onValue(event.target.value)}
-          onBlur={onCommit}
-        />
-        <input
-          aria-label={`${label} hex`}
-          title={`${label} hex`}
-          value={draft}
-          maxLength={7}
-          disabled={disabled}
-          aria-invalid={!valid}
-          onChange={event => {
-            const next = event.target.value;
-            setDraft(next);
-            if (/^#[0-9a-f]{6}$/i.test(next)) onValue(next);
-          }}
-          onBlur={() => {
-            if (!valid) setDraft(value);
-            onCommit();
-          }}
-        />
-        <button
-          type="button"
-          aria-label={`Pick ${label.toLowerCase()} from screen`}
-          disabled={disabled || picking || !Picker}
-          title={Picker ? `Sample ${label.toLowerCase()} from screen (Esc to cancel)` : 'Screen eyedropper is unavailable in this WebView'}
-          onClick={async () => {
-            if (!Picker || picking) return;
-            setPicking(true);
-            setPickError('');
-            try {
-              const result = await new Picker().open();
-              if (!/^#[0-9a-f]{6}$/i.test(result.sRGBHex)) throw new Error('The screen picker returned an invalid color.');
-              onValue(result.sRGBHex);
-              onCommit();
-            } catch (error) {
-              if ((error as { name?: string })?.name !== 'AbortError') {
-                setPickError(error instanceof Error ? error.message : 'Screen color sampling failed.');
-              }
-            } finally {
-              setPicking(false);
-            }
-          }}
-        >
-          <Pipette size={14} aria-hidden="true" />
-        </button>
-      </div>
-      {(picking || pickError) && (
-        <span className="warning-note" role="status">
-          {picking ? 'Pick a screen pixel…' : pickError}
-        </span>
-      )}
-    </div>
-  );
-}
-
 const emptyDialogue: Dialogue = {
   id: '',
   text: '',
@@ -368,9 +176,7 @@ export function TypographyControls({
   session,
   selected,
   disabled: unavailable,
-  onDelete,
   sourceControls,
-  sourceOptions,
   bubbleHeader,
   onApprove,
   approveDisabled,
@@ -387,7 +193,7 @@ export function TypographyControls({
   selected: Dialogue | null;
   disabled: boolean;
   onCreate?: () => void;
-  onDelete: (id: string) => void;
+  onDelete?: (id: string) => void;
   sourceControls: React.ReactNode;
   sourceOptions?: React.ReactNode;
   bubbleHeader?: React.ReactNode;
@@ -407,21 +213,15 @@ export function TypographyControls({
   const live = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [fontError, setFontError] = useState('');
-  const [caseNotice, setCaseNotice] = useState('');
   const [pendingDraftText, setPendingDraftText] = useState('');
-  const caseAction = useRef(0);
   const autoFitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ensuringPromiseRef = useRef<Promise<Dialogue | null> | null>(null);
   const resolvedDialogueRef = useRef<Dialogue | null>(null);
   const queuedPatchRef = useRef<Partial<Dialogue> | null>(null);
   const anchorRef = useRef(draftAnchorKey);
   anchorRef.current = draftAnchorKey;
-  const caseTarget = useRef(selected?.id);
-  caseTarget.current = selected?.id;
 
   useEffect(() => {
-    caseAction.current++;
-    setCaseNotice('');
     if (autoFitTimer.current) {
       clearTimeout(autoFitTimer.current);
       autoFitTimer.current = null;
@@ -515,7 +315,6 @@ export function TypographyControls({
       ? session.getSnapshot().drafts[resolvedDialogueRef.current.id] ?? resolvedDialogueRef.current
       : null);
     if (target) {
-      setCaseNotice('');
       session.edit(target.id, patch);
       if (immediate) void session.flush().catch(() => {});
       return;
@@ -568,35 +367,11 @@ export function TypographyControls({
     applyWithAutoCreate({ style: { ...base.style, ...patch } }, immediate);
   };
 
-  const bumpSize = (delta: number) => {
-    if (!effectiveTarget) {
-      if (canDraftNew) change(manualFontSizePatch(text, text.size + delta), true);
-      return;
-    }
-    const current = session.getSnapshot().drafts[effectiveTarget.id] ?? effectiveTarget;
-    session.edit(effectiveTarget.id, manualFontSizePatch(current, current.size + delta));
-    commit();
-  };
-
   const currentFont = catalogWithStandard.find(font => font.family === text?.family);
   const supportsBold = Boolean((style.italic ? currentFont?.italicWeights : currentFont?.weights)?.includes(700));
   const layer = effectiveTarget ? live.layers[effectiveTarget.id] : null;
   const strokeWidthVal = Number(style.stroke_width ?? 2);
   const lineHeightVal = Number(style.line_height ?? 1.15);
-
-  const fitText = (preset?: 'manga') => {
-    if (!effectiveTarget) return;
-    const id = text.id;
-    setCaseNotice('Checking safe text fit…');
-    void session
-      .fitInsideBubble(id, preset)
-      .then(notice => {
-        if (caseTarget.current === id) setCaseNotice(notice ?? '');
-      })
-      .catch(() => {
-        if (caseTarget.current === id) setCaseNotice('Could not fit text. The previous layout was kept.');
-      });
-  };
 
   return (
     <div className="typography-properties flex flex-col gap-2.5" data-typography-inspector="true">
@@ -682,22 +457,21 @@ export function TypographyControls({
             </button>
           </div>
         )}
-        {sourceOptions}
       </div>
 
-      {/* 2. Always-Visible Typography & Lettering Controls */}
+      {/* 2. Compact 4-Row Typography Studio */}
       <div className="property-fields border-t border-[#222633] pt-2.5 flex flex-col gap-2">
         <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#8A909E]">
-          Typography &amp; Lettering
+          Typography
         </div>
         {fontError && (
-          <p role="alert" className="warning-note">
+          <p role="alert" className="warning-note m-0">
             {fontError}
           </p>
         )}
         {!selectedText && !canDraftNew && (
           <p className="section-note m-0">
-            Click any cleaned bubble or draw a box with T to type &amp; style text live.
+            Click any cleaned bubble to edit text &amp; style live.
           </p>
         )}
 
@@ -706,143 +480,69 @@ export function TypographyControls({
           className={`typography-fields${selectedText || canDraftNew ? '' : ' is-disabled'}`}
           aria-disabled={disabled}
         >
-          <FontBrowser
-            fonts={catalogWithStandard}
-            value={text.family}
-            disabled={disabled}
-            onSelect={family => change({ family }, true)}
-          />
-
-          {/* Auto-Fit to Bubble + Font Size Slider & Numeric */}
-          <div className="flex flex-col gap-1.5">
-            <div className="type-quick-actions" role="group" aria-label="Automatic text layout">
-              <button
-                type="button"
-                aria-label="Auto Fit to Bubble"
-                title="Automatically fit text inside bubble"
-                aria-pressed={text.auto_fit}
+          {/* Row 1: Font Family Dropdown + Auto-Fit Icon Toggle */}
+          <div className="type-row-font flex items-center gap-1.5 min-w-0">
+            <div className="flex-1 min-w-0">
+              <FontBrowser
+                fonts={catalogWithStandard}
+                value={text.family}
                 disabled={disabled}
-                onClick={() => {
-                  if (text.auto_fit) {
-                    change({ auto_fit: false }, true);
-                    return;
-                  }
-                  const fitted = computeAutoFitFontSize({
-                    text: text.text,
-                    boxWidth: boxW,
-                    boxHeight: boxH,
-                    fontFamily: text.family,
-                    fontWeight: text.weight,
-                    italic: Boolean(text.style?.italic),
-                    lineHeight: lineHeightVal,
-                    letterSpacing: text.style?.letter_spacing ?? 0,
-                  });
-                  change(autoFitFontSizePatch(text, fitted.fontSize), true);
-                }}
-              >
-                <Scaling size={13} aria-hidden="true" /> Auto-Fit to Bubble
-              </button>
-              <button
-                type="button"
-                aria-label="Auto Width"
-                aria-pressed={Boolean(style.auto_width)}
-                disabled={disabled}
-                onClick={() => changeStyle({ auto_width: !style.auto_width }, true)}
-                title="Fit text width inside safe box"
-              >
-                <MoveHorizontal size={13} aria-hidden="true" /> Auto Width
-              </button>
-              <button
-                type="button"
-                title="Apply bold italic manga lettering"
-                disabled={disabled || !text.text.trim()}
-                onClick={() => fitText('manga')}
-              >
-                <Type size={13} aria-hidden="true" /> Manga
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                aria-label="Font size slider"
-                min={10}
-                max={48}
-                step={1}
-                disabled={disabled}
-                value={Math.max(10, Math.min(48, Math.round(text.size)))}
-                onChange={event => change(manualFontSizePatch(text, Number(event.target.value)))}
-                onPointerUp={commit}
-                onBlur={commit}
-                className="flex-1 accent-[#E11D48] h-1.5"
+                onSelect={family => change({ family }, true)}
               />
-              <div className="size-stepper shrink-0">
-                <button
-                  type="button"
-                  disabled={disabled || text.size <= 8}
-                  aria-label="Decrease requested font size"
-                  title="Decrease font size"
-                  onClick={() => bumpSize(-1)}
-                >
-                  −
-                </button>
-                <NativeNumber
-                  label="Font size (px)"
-                  icon={<Type size={12} />}
-                  value={text.size}
-                  min={8}
-                  max={144}
-                  disabled={disabled}
-                  onValue={size => change(manualFontSizePatch(text, size))}
-                  onCommit={commit}
-                />
-                <button
-                  type="button"
-                  disabled={disabled || text.size >= 144}
-                  aria-label="Increase requested font size"
-                  title="Increase font size"
-                  onClick={() => bumpSize(1)}
-                >
-                  +
-                </button>
-              </div>
             </div>
+            <button
+              type="button"
+              className="type-autofit-btn w-7 h-7 shrink-0 inline-flex items-center justify-center rounded border"
+              aria-label="Auto Fit to Bubble"
+              title="Auto-Fit to Bubble"
+              aria-pressed={text.auto_fit}
+              disabled={disabled}
+              onClick={() => {
+                if (text.auto_fit) {
+                  change({ auto_fit: false }, true);
+                  return;
+                }
+                const fitted = computeAutoFitFontSize({
+                  text: text.text,
+                  boxWidth: boxW,
+                  boxHeight: boxH,
+                  fontFamily: text.family,
+                  fontWeight: text.weight,
+                  italic: Boolean(text.style?.italic),
+                  lineHeight: lineHeightVal,
+                  letterSpacing: text.style?.letter_spacing ?? 0,
+                });
+                change(autoFitFontSizePatch(text, fitted.fontSize), true);
+              }}
+            >
+              <Scaling size={14} aria-hidden="true" />
+            </button>
           </div>
 
-          {/* Line Height Slider + Numeric */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-[#9CA3AF] shrink-0">Line height</span>
+          {/* Row 2: Font Size Slider (px) */}
+          <div className="type-row-size flex items-center gap-2 min-w-0">
+            <span className="text-[11px] text-[#9CA3AF] shrink-0">Size</span>
             <input
               type="range"
-              aria-label="Line height slider"
-              min={1.0}
-              max={1.8}
-              step={0.05}
+              aria-label="Font size slider"
+              min={10}
+              max={64}
+              step={1}
               disabled={disabled}
-              value={Math.max(1.0, Math.min(1.8, lineHeightVal))}
-              onChange={event => changeStyle({ line_height: Number(event.target.value) })}
+              value={Math.max(10, Math.min(64, Math.round(text.size)))}
+              onChange={event => change(manualFontSizePatch(text, Number(event.target.value)))}
               onPointerUp={commit}
               onBlur={commit}
-              className="flex-1 accent-[#E11D48] h-1.5"
+              className="flex-1 min-w-0 accent-[#E11D48] h-1.5"
             />
-            <div className="w-[74px] shrink-0">
-              <NativeNumber
-                label="Line height"
-                icon={<ArrowDownUp size={12} />}
-                value={lineHeightVal}
-                min={0.5}
-                max={3}
-                integer={false}
-                disabled={disabled}
-                onValue={line_height => changeStyle({ line_height })}
-                onCommit={commit}
-              />
-            </div>
+            <span className="text-[11px] font-mono text-[#D0D5DD] tabular-nums shrink-0 w-9 text-right">
+              {Math.round(text.size)}px
+            </span>
           </div>
 
-          {/* Bold, Italic, Case, Alignment */}
-          <div className="type-format-row">
-            <div className="type-quick-actions" role="group" aria-label="Dialogue emphasis and letter case">
+          {/* Row 3: Style (B, I) & Alignment (Left, Center, Right) */}
+          <div className="type-row-style flex items-center justify-between gap-2 min-w-0">
+            <div className="type-quick-actions flex items-center gap-1" role="group" aria-label="Text emphasis">
               <button
                 type="button"
                 aria-label="Bold text"
@@ -863,35 +563,8 @@ export function TypographyControls({
               >
                 <Italic size={13} aria-hidden="true" />
               </button>
-              {(['upper', 'title', 'lower'] as const).map((mode, index) => (
-                <button
-                  key={mode}
-                  type="button"
-                  disabled={disabled}
-                  aria-label={`${['Uppercase', 'Title case', 'Lowercase'][index]} dialogue`}
-                  title={['UPPERCASE', 'Title Case', 'lowercase'][index]}
-                  onClick={() => {
-                    if (!selectedText) return;
-                    const action = ++caseAction.current;
-                    const id = text.id;
-                    setCaseNotice('Checking case fit…');
-                    void session
-                      .transformCase(id, mode)
-                      .then(notice => {
-                        if (caseAction.current === action && caseTarget.current === id) setCaseNotice(notice ?? '');
-                      })
-                      .catch(() => {
-                        if (caseAction.current === action && caseTarget.current === id) {
-                          setCaseNotice('Case change was not applied.');
-                        }
-                      });
-                  }}
-                >
-                  {['AA', 'Aa', 'aa'][index]}
-                </button>
-              ))}
             </div>
-            <div className="type-quick-actions" role="group" aria-label="Text alignment">
+            <div className="type-quick-actions flex items-center gap-1" role="group" aria-label="Text alignment">
               {([
                 ['left', 'Align left', AlignLeft],
                 ['center', 'Align center', AlignCenter],
@@ -912,37 +585,42 @@ export function TypographyControls({
             </div>
           </div>
 
-          {caseNotice && (
-            <p role="status" className="section-note m-0">
-              {caseNotice}
-            </p>
-          )}
-
-          {/* Colors + Stroke Width (Always Visible) */}
-          <div className="type-metrics">
-            <TextColor
-              label="Text color"
-              swatches={['#111111', '#ffffff']}
-              value={text.color}
-              disabled={disabled}
-              onValue={color => change({ color })}
-              onCommit={commit}
-            />
-            <TextColor
-              label="Stroke color"
-              swatches={['#ffffff', '#111111']}
-              value={style.stroke_color ?? '#ffffff'}
-              disabled={disabled}
-              onValue={stroke_color => changeStyle({ stroke_color })}
-              onCommit={commit}
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-[#9CA3AF] shrink-0">Stroke</span>
+          {/* Row 4: Color & Outline (Fill Dot, Stroke Dot, Stroke Width Slider) */}
+          <div className="type-row-color flex items-center gap-2 min-w-0">
+            <label
+              className="color-dot-control shrink-0"
+              title="Fill Color"
+              style={{ background: text.color }}
+            >
+              <input
+                type="color"
+                aria-label="Typography text color"
+                value={text.color}
+                disabled={disabled}
+                onChange={event => change({ color: event.target.value })}
+                onBlur={commit}
+                className="color-dot-input"
+              />
+            </label>
+            <label
+              className="color-dot-control shrink-0"
+              title="Outline Color"
+              style={{ background: style.stroke_color ?? '#ffffff' }}
+            >
+              <input
+                type="color"
+                aria-label="Typography stroke color"
+                value={style.stroke_color ?? '#ffffff'}
+                disabled={disabled}
+                onChange={event => changeStyle({ stroke_color: event.target.value })}
+                onBlur={commit}
+                className="color-dot-input"
+              />
+            </label>
             <input
               type="range"
               aria-label="Stroke width slider"
+              title="Outline width (px)"
               min={0}
               max={8}
               step={0.5}
@@ -951,86 +629,11 @@ export function TypographyControls({
               onChange={event => changeStyle({ stroke_width: Number(event.target.value) })}
               onPointerUp={commit}
               onBlur={commit}
-              className="flex-1 accent-[#E11D48] h-1.5"
+              className="flex-1 min-w-0 accent-[#E11D48] h-1.5"
             />
-            <div className="w-[74px] shrink-0">
-              <NativeNumber
-                label="Stroke width (px)"
-                value={strokeWidthVal}
-                min={0}
-                max={12}
-                integer={false}
-                disabled={disabled}
-                onValue={stroke_width => changeStyle({ stroke_width })}
-                onCommit={commit}
-              />
-            </div>
-          </div>
-
-          {/* Fine Position Nudge */}
-          <div className="type-position">
-            <span>Position</span>
-            <div className="type-quick-actions" role="group" aria-label="Nudge dialogue position">
-              {([
-                ['Left', -1, 0, ChevronLeft],
-                ['Up', 0, -1, ChevronUp],
-                ['Down', 0, 1, ChevronDown],
-                ['Right', 1, 0, ChevronRight],
-              ] as const).map(([label, dx, dy, Icon]) => (
-                <button
-                  key={label}
-                  type="button"
-                  disabled={disabled}
-                  aria-label={`Nudge dialogue ${label.toLowerCase()}`}
-                  title={`${label}: 1px · Shift: 10px`}
-                  onClick={event => {
-                    if (!selectedText) return;
-                    void session.nudge(text.id, dx * (event.shiftKey ? 10 : 1), dy * (event.shiftKey ? 10 : 1)).catch(() => {});
-                  }}
-                >
-                  <Icon size={13} aria-hidden="true" />
-                </button>
-              ))}
-              <button
-                type="button"
-                disabled={disabled}
-                aria-label={text.bubble_id ? 'Center in bubble' : 'Center in page'}
-                title={text.bubble_id ? 'Center within the linked bubble' : 'Center within the page'}
-                onClick={() => {
-                  if (!selectedText) return;
-                  void session.center(text.id).catch(() => {});
-                }}
-              >
-                <LocateFixed size={13} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          {layer?.overflow && (
-            <button type="button" className="studio-action" disabled={disabled} onClick={() => fitText()}>
-              Fit text safely
-            </button>
-          )}
-
-          <div className="control-pair">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                if (selectedText) session.copyStyle(text.id);
-              }}
-            >
-              Copy Style
-            </button>
-            <button
-              type="button"
-              disabled={disabled || !live.copiedStyle}
-              onClick={() => {
-                if (selectedText) void session.pasteStyle(text.id).catch(() => {});
-              }}
-            >
-              Paste Style
-            </button>
+            <span className="text-[11px] font-mono text-[#D0D5DD] tabular-nums shrink-0 w-7 text-right">
+              {strokeWidthVal}px
+            </span>
           </div>
 
           {live.loading[text.id] && <p role="status" className="text-[11px] text-[#8A909E] m-0">Rendering text…</p>}
@@ -1044,16 +647,6 @@ export function TypographyControls({
               {live.errors[text.id]}
             </p>
           )}
-          <button
-            type="button"
-            className="studio-action"
-            disabled={disabled || !selectedText}
-            onClick={() => {
-              if (selectedText) onDelete(text.id);
-            }}
-          >
-            Delete text layer
-          </button>
         </div>
       </div>
 

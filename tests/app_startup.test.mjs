@@ -173,14 +173,16 @@ test('App gates Text only Re-Clean guidance and keeps live Typography active whe
     return renderToStaticMarkup(React.createElement(app.namespace.default));
   }
 
-  // 1. Nothing selected -> prompt + disabled Typography controls visible
+  // 1. Nothing selected -> guidance + disabled Typography controls visible, zero raw statusbar or source accordion
   const noneHtml = await renderWorkspace({ selectedBubbles: [], dialogues: [], selectedDialogueId: null });
-  assert.match(noneHtml, /Click any cleaned bubble on the canvas/);
+  assert.match(noneHtml, /Click any cleaned bubble to edit text/);
   assert.match(noneHtml, /class="typography-fields[^"]*is-disabled" aria-disabled="true"/);
+  assert.doesNotMatch(noneHtml, />YUCHI PCD</);
+  assert.doesNotMatch(noneHtml, /Source &amp; Box Options/);
 
-  // 2. Empty cleaned bubble selected -> Typography & #typography-text are IMMEDIATELY active for live drafting!
+  // 2. Empty cleaned bubble selected -> 1-row Bubble #01 header, Typography & #typography-text IMMEDIATELY active
   const emptyBubbleHtml = await renderWorkspace({ selectedBubbles: ['bubble-empty'], dialogues: [], selectedDialogueId: null, activeLayer: 'bubble' });
-  assert.match(emptyBubbleHtml, /<h2>Bubble 01<\/h2>/);
+  assert.match(emptyBubbleHtml, /Bubble #01/);
   assert.match(emptyBubbleHtml, /id="typography-text"/);
   assert.doesNotMatch(emptyBubbleHtml, /class="typography-fields[^"]*is-disabled"/);
 

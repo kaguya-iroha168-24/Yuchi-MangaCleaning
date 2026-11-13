@@ -116,44 +116,36 @@ async function inspector(session, api) {
   return render;
 }
 function nodes(node) { if (Array.isArray(node)) return node.flatMap(nodes); if (!node || typeof node !== 'object') return []; return [node, ...nodes(node.props?.children)]; }
-const button = (tree, label) => nodes(tree).find(node => node.type === 'button' && node.props.children === label);
+const slider = (tree, label) => nodes(tree).find(node => node.type === 'input' && node.props['aria-label'] === label);
 
-test('inspector font step buttons preserve rapid changes without relying on a rerender',async()=>{
+test('inspector font slider updates size without dropping dialogue text',async()=>{
   const committed=[];const session=new TypographySession();
   const api={fontCatalog:async()=>({fonts:[]}),subscribeFontCatalog:()=>()=>{},post:async(path,fields)=>{if(path.includes('preview'))return layer;committed.push(fields);return {document:page([{id:text.id,...fields}])};}};
   session.configure(api,page(),callbacks);const render=await inspector(session,api);const tree=render();
-  assert.ok(button(tree,'+'),'Inspector font increase control is missing');
-  for(let i=0;i<10;i++)button(tree,'+').props.onClick();
+  const sizeSlider = slider(tree, 'Font size slider');
+  assert.ok(sizeSlider,'Inspector font size slider is missing');
+  sizeSlider.props.onChange({ target: { value: String(text.size + 10) } });
   await session.flush();assert.equal(committed.at(-1).size,text.size+10);
   assert.equal(committed.at(-1).text,text.text);session.dispose();
 });
 
-test('inspector copy/paste buttons track clipboard, honor disabled state and reuse font catalog subscription', async () => {
-  let fontRequests = 0, subscriptions = 0, commits = 0;
+test('inspector color controls honor disabled state and reuse font catalog subscription', async () => {
+  let fontRequests = 0, subscriptions = 0;
   const session = new TypographySession();
   const api = {
     fontCatalog: async () => { fontRequests++; return { fonts: [] }; },
     subscribeFontCatalog: () => { subscriptions++; return () => {}; },
-    post: async (path, fields) => { if (path.includes('preview')) return layer; commits++; return { document: page([{ id: text.id, ...fields }]) }; },
+    post: async (path, fields) => { if (path.includes('preview')) return layer; return { document: page([{ id: text.id, ...fields }]) }; },
   };
   session.configure(api, page(), callbacks);
   const render = await inspector(session, api);
   let tree = render();
-  assert.ok(button(tree, 'Copy Style'));
-  assert.equal(button(tree, 'Paste Style').props.disabled, true);
-  session.edit(text.id, { size: 41 });
-  button(tree, 'Copy Style').props.onClick();
-  tree = render();
-  assert.equal(button(tree, 'Paste Style').props.disabled, false);
-  session.edit(text.id, { size: 20 });
-  button(tree, 'Paste Style').props.onClick();
-  await delay(10);
-  assert.equal(commits, 1);
-  assert.equal(Object.keys(session.getSnapshot().drafts).length, 0);
+  assert.ok(slider(tree, 'Typography text color'));
+  assert.ok(slider(tree, 'Typography stroke color'));
   tree = render(text, true);
-  assert.equal(button(tree, 'Copy Style').props.disabled, true);
-  assert.equal(button(tree, 'Paste Style').props.disabled, true);
-  assert.equal(button(render(null), 'Paste Style').props.disabled, true);
+  assert.equal(slider(tree, 'Typography text color').props.disabled, true);
+  assert.equal(slider(tree, 'Font size slider').props.disabled, true);
+  assert.equal(slider(render(null), 'Font size slider').props.disabled, true);
   assert.equal(fontRequests, 1);
   assert.equal(subscriptions, 1);
   session.dispose();

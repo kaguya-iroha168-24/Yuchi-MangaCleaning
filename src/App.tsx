@@ -4,18 +4,18 @@ import { PageNavigation } from './ui/pageNavigation';
 import { processingPageIds, processingMessage, refreshJobImages, textCleanHint } from './ui/processing';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@radix-ui/react-tooltip';
-import { ArrowUpDown, CircleHelp, Combine, Eye, FolderOpen, Layers3, ListOrdered, Paintbrush, Plus, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, CircleHelp, Combine, Eye, FolderOpen, Layers3, ListOrdered, Paintbrush, Plus, RotateCcw, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
 import { MangaCleanLogo } from './components/MangaCleanIcons';
 import { Api, ApiError, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
 import { ChapterNavigator } from './components/ChapterNavigator';
 import { AtelierHomeScreen } from './components/AtelierHomeScreen';
 import { addOrUpdateRecentProject, updateProjectInfo, createThumbnailDataUrl } from './utils/recentProjectsStorage';
 import { loadAtelierSettings } from './utils/settingsStorage';
-import { ContextToolbar, DockResizeHandle, EngineStatusBar, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail } from './components/StudioShell';
+import { ContextToolbar, DockResizeHandle, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail } from './components/StudioShell';
 import { PreferencesDialog, QuickExportDialog, type TranslationSettings } from './components/PreferencesDialog';
 import { type HealingToolMode } from './components/HealingPanel';
 import { blocksStudioShortcuts, resolveStudioShortcut } from './ui/shortcuts';
-import { CanvasWorkspace, ViewportModeControls, ViewportZoomControls, type CanvasTool, type PcdStage } from './components/CanvasWorkspace';
+import { CanvasWorkspace, ViewportModeControls, type CanvasTool, type PcdStage } from './components/CanvasWorkspace';
 import { SourceTextDialog, sessionForRegion, type TextEditSession } from './components/SourceTextDialog';
 import { RegionInteraction, type RegionRect } from './ui/regionEditing';
 import { computeAutoFitFontSize, evaluateDialogueOverflow } from './ui/mangaUtils';
@@ -88,7 +88,7 @@ export default function App() {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [leftWidth, setLeftWidth] = useState(150);
-  const [rightWidth, setRightWidth] = useState(300);
+  const [rightWidth, setRightWidth] = useState(280);
   const [exportOpen, setExportOpen] = useState(false);
   const [showOriginal] = useState(true);
   const [showWorking] = useState(true);
@@ -155,8 +155,6 @@ export default function App() {
   const [manualRect, setManualRect] = useState<[number, number, number, number] | null>(null);
   const [text, setText] = useState('');
   const [activeTextId, setActiveTextId] = useState<string | null>(null);
-  const [cropDraft, setCropDraft] = useState('');
-  const [directionDraft, setDirectionDraft] = useState('unspecified');
   const [newDialogue, setNewDialogue] = useState('');
   const [queuedPages, setQueuedPages] = useState<Set<string>>(new Set());
   const [detectAll, setDetectAll] = useState(false);
@@ -213,6 +211,8 @@ export default function App() {
       : linkedDialogues[0] ?? null);
   const jobActive = state.job?.status === 'queued' || state.job?.status === 'running';
   const running = jobActive && !state.job?.editingAllowed;
+  const scanBusy = Boolean((jobActive && ['process', 'detect-bubbles', 'detect-text'].includes(state.job?.type ?? '')) || (busy && operation?.startsWith('Detecting')));
+  const translateBusy = Boolean((jobActive && state.job?.type === 'translate') || (busy && operation === 'Preparing translation…'));
 
   useEffect(() => {
     if (pcdStage !== 'mask' || !api || !document) return;
@@ -236,7 +236,6 @@ export default function App() {
   useEffect(() => () => typography.dispose(), [typography]);
 
   useEffect(() => { if(!sourceFocused.current)setManualDraft(sourceValue(activeText)); }, [activeText?.id, activeText?.text, activeText?.sourceEdited, activeText?.ocr?.edited_text]);
-  useEffect(() => { setCropDraft(activeText?.rect.join(', ') ?? ''); setDirectionDraft(activeText?.direction ?? 'unspecified'); }, [activeText?.id, activeText?.rect.join(','), activeText?.direction]);
 
 
   useEffect(() => () => frames.dispose(), [frames]);
@@ -627,7 +626,6 @@ export default function App() {
       setState(previous => ({ ...previous, job }));
     }, 'Preparing translation…');
   };
-  const excludeCandidate = () => { if(api && active) void action(async () => {await flushEdits();setState(await api.post<State>(`/v1/bubbles/${active.id}/exclude`));resetSelection();}); };
   const deleteTextRegion = (id?: string) => {
     const targetId = id || activeText?.id;
     if (!api || !targetId || busy || jobActive) return;
@@ -834,7 +832,6 @@ export default function App() {
       await refresh(api, Boolean(next.imagesChanged), next, undefined, true);
     });
   };
-  const moveReadingOrder = (delta: number) => { if (api && document && activeText) void action(async () => { const ids = [...document.readingOrder]; const index = ids.indexOf(activeText.id); const destination = index + delta; if (destination < 0 || destination >= ids.length) return; [ids[index], ids[destination]] = [ids[destination], ids[index]]; await api.post('/v1/reading-order', { ids }); await refresh(api); }); };
   const canScan = Boolean(api && document && !pendingPageId && !busy && !running && !regionGesture && !textEditor && !jobActive);
   const showTextClean = detectionMode === 'text' && activeLayer === 'source' && Boolean(activeText);
   const showsWorkingArtwork = showWorking && composition.text_mode !== 'overlay' && (composition.artwork ?? 'working') === 'working';
@@ -990,22 +987,6 @@ export default function App() {
     return map;
   }, [document, approvedBubbles, typography]);
 
-  const bubbleSummary = useMemo(() => {
-    if (!document || !document.bubbles.length) return '';
-    let done = 0, draft = 0, raw = 0;
-    for (const b of document.bubbles) {
-      if (b.excluded) continue;
-      const status = bubbleStatuses[b.id];
-      if (status === 'done') done++;
-      else if (status === 'draft') draft++;
-      else if (status === 'raw') raw++;
-    }
-    return `${done} ✓ ${draft} ✎ ${raw} ●`;
-  }, [document, bubbleStatuses]);
-
-  const activeBubbleIndex = active && document ? document.bubbles.indexOf(active) : -1;
-  const activeBubbleLabel = activeBubbleIndex >= 0 ? `ID: ${String(activeBubbleIndex + 1).padStart(2, '0')}` : 'ID: —';
-
   const cycleBubble = (offset: 1 | -1) => {
     if (!document || !document.bubbles.length) return;
     const validBubbles = document.bubbles.filter(b => !b.excluded);
@@ -1061,7 +1042,6 @@ export default function App() {
   };
 
   const currentBubbleNumber = active && document ? document.bubbles.indexOf(active) + 1 : null;
-  const currentBubbleStatus = active ? bubbleStatuses[active.id] ?? 'raw' : null;
   const overflowIds = useMemo(() => {
     const ids = new Set<string>();
     if (!document?.dialogues?.length) return ids;
@@ -1283,15 +1263,6 @@ export default function App() {
     splitSelectedBox,
   };
 
-  const boxOpsNode = (
-    <div className="canvas-box-ops" role="group" aria-label="Reading order and box actions">
-      <button type="button" disabled={!api || busy || running || activeOrderIds.length < 2} onClick={() => void sortRtlNow()} title="Sort boxes into Manga RTL reading order"><ArrowUpDown size={12} /> Sort RTL</button>
-      <button type="button" aria-pressed={reorderMode} disabled={!api || busy || running || activeOrderIds.length === 0} onClick={() => void toggleReorderMode()} title="Click boxes interactively in reading order (O)"><ListOrdered size={12} /> # Reorder (O)</button>
-      <button type="button" disabled={!api || busy || running || !canMergeBoxes} onClick={() => void mergeSelectedBoxes()} title="Merge selected boxes (M)"><Combine size={12} /> Merge (M)</button>
-      <button type="button" disabled={!api || busy || running || !canSplitBox} onClick={() => void splitSelectedBox()} title="Split selected box in two (S)"><Scissors size={12} /> Split (S)</button>
-    </div>
-  );
-
   const qolContextValue = {
     reorderMode,
     reorderOrder: reorderOrderMap,
@@ -1303,70 +1274,92 @@ export default function App() {
     overflowIds,
     selectedTextIds,
     onTextMultiSelect: selectTextMulti,
-    boxOpsNode,
   };
 
+  const currentTextNumber = activeText && document ? Math.max(1, document.textRegions.indexOf(activeText) + 1) : null;
+  const inspectorItemLabel = active && currentBubbleNumber !== null
+    ? `Bubble #${String(currentBubbleNumber).padStart(2, '0')}`
+    : currentTextNumber !== null
+      ? `Text #${String(currentTextNumber).padStart(2, '0')}`
+      : activeDialogue
+        ? 'Box'
+        : 'Inspector';
+
   const bubbleHeaderNode = (
-    <div className="bubble-header-stack flex flex-col gap-1.5">
-      {active && currentBubbleNumber !== null && (
-        <div className="bubble-header-bar">
-          <span className="bubble-header-badge">Bubble #{String(currentBubbleNumber).padStart(2, '0')}</span>
-          <span className={`bubble-header-status ${currentBubbleStatus}`}>{currentBubbleStatus}</span>
-          <div className="bubble-header-nav">
-            <button type="button" aria-label="Previous bubble (Shift+Tab)" title="Previous bubble (Shift+Tab)" onClick={() => cycleBubble(-1)}>‹</button>
-            <button type="button" aria-label="Next bubble (Tab)" title="Next bubble (Tab)" onClick={() => cycleBubble(1)}>›</button>
-          </div>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-1">
+    <div className="bubble-header-row">
+      <span className="text-[11px] font-semibold tracking-tight text-[#F3F4F6] truncate">{inspectorItemLabel}</span>
+      <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Box actions">
         <button
           type="button"
-          className="text-command"
-          style={{ fontSize: 11, padding: '3px 7px' }}
+          className="bubble-header-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
           disabled={!api || busy || running || activeOrderIds.length < 2}
           onClick={() => void sortRtlNow()}
-          title="Sort bounding boxes into Manga RTL reading order"
+          title="Sort RTL"
+          aria-label="Sort RTL"
         >
-          <ArrowUpDown size={11} /> Sort RTL
+          <ArrowRightLeft size={13} />
         </button>
         <button
           type="button"
-          className="text-command"
-          style={{ fontSize: 11, padding: '3px 7px' }}
+          className="bubble-header-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          aria-pressed={reorderMode}
+          disabled={!api || busy || running || activeOrderIds.length === 0}
+          onClick={() => void toggleReorderMode()}
+          title="Reorder Bubbles (O)"
+          aria-label="Reorder Bubbles (O)"
+        >
+          <ListOrdered size={13} />
+        </button>
+        <button
+          type="button"
+          className="bubble-header-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          disabled={!api || busy || running || !canMergeBoxes}
+          onClick={() => void mergeSelectedBoxes()}
+          title="Merge Selected (M)"
+          aria-label="Merge Selected (M)"
+        >
+          <Combine size={13} />
+        </button>
+        <button
+          type="button"
+          className="bubble-header-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          disabled={!api || busy || running || !canSplitBox}
+          onClick={() => void splitSelectedBox()}
+          title="Split Bubble (S)"
+          aria-label="Split Bubble (S)"
+        >
+          <SplitSquareHorizontal size={13} />
+        </button>
+        <button
+          type="button"
+          className="bubble-header-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
           disabled={!api || !document || busy || running}
           onClick={() => createDialogue()}
-          title="Add a new editable dialogue text box"
+          title="New Box"
+          aria-label="New Box"
         >
-          <Plus size={11} /> New Box
+          <Plus size={13} />
         </button>
-        {canMergeBoxes && (
-          <button
-            type="button"
-            className="text-command"
-            style={{ fontSize: 11, padding: '3px 7px' }}
-            disabled={!api || busy || running}
-            onClick={() => void mergeSelectedBoxes()}
-            title="Merge selected boxes (M)"
-          >
-            <Combine size={11} /> Merge (M)
-          </button>
-        )}
-        {(active || activeText || activeDialogue) && (
-          <button
-            type="button"
-            className="text-command"
-            style={{ fontSize: 11, padding: '3px 7px', color: '#FCA5A5', borderColor: 'rgba(239,68,68,0.35)' }}
-            disabled={!api || busy || running}
-            onClick={() => {
-              if (activeDialogue && !active && !activeText) deleteDialogue(activeDialogue.id);
-              else if (detectionMode === 'text' && activeText) deleteTextRegion(activeText.id);
-              else if (active) deleteActiveBubble();
-            }}
-            title="Delete selected box (Del)"
-          >
-            <Trash2 size={11} /> Delete
-          </button>
-        )}
+        <button
+          type="button"
+          className="bubble-header-icon-btn danger"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          disabled={!api || busy || running || !(active || activeText || activeDialogue)}
+          onClick={() => {
+            if (activeDialogue && !active && !activeText) deleteDialogue(activeDialogue.id);
+            else if (detectionMode === 'text' && activeText) deleteTextRegion(activeText.id);
+            else if (active) deleteActiveBubble();
+          }}
+          title="Delete Box (Del)"
+          aria-label="Delete Box (Del)"
+        >
+          <Trash2 size={13} />
+        </button>
       </div>
     </div>
   );
@@ -1549,6 +1542,8 @@ export default function App() {
           }}
           isHome={false}
           processing={jobActive}
+          scanBusy={scanBusy}
+          translateBusy={translateBusy}
           document={displayDocument}
           busy={busy || running || regionGesture || Boolean(textEditor)}
       tools={document && <ToolRail tool={tool} onTool={activateTool} ready={Boolean(api)} hasPreview={Boolean(preview && !preview.textRegionId)} busy={busy || running || regionGesture || Boolean(textEditor)} canPreview={canPreview} cleanHint={headerCleanHint} onPreview={preparePreview} onHealing={() => { setRightCollapsed(false); setHealingMode('ai-brush'); setTool('heal-brush'); }} />}
@@ -1579,12 +1574,6 @@ export default function App() {
       {document && !rightCollapsed && <div className="right-dock-container" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}><InspectorDock document={document} selected={selected} onSelect={selectFromScript} tab="Script" onTab={() => {}} onCollapse={() => setRightCollapsed(true)}>
         <section className="selection-properties" aria-label="Selected object properties">
           {active || activeText || activeDialogue || manualRect ? <>
-            <div className="selection-title">
-              <h2>{detectionMode === 'text' && activeLayer === 'source' ? (activeText ? `Text ${activeText.id.slice(0, 4)}` : 'Text region') : active ? `Bubble ${String(document!.bubbles.indexOf(active)+1).padStart(2,'0')}` : activeDialogue ? 'Dialogue' : 'Text region'}</h2>
-              <div className="selection-actions">
-                {detectionMode === 'bubble' && active && <button disabled={busy || running} onClick={excludeCandidate} title="Exclude candidate from processing">Exclude</button>}
-              </div>
-            </div>
             {tool === 'manual' && manualRect && <button disabled={!api || busy || jobActive} onClick={addManualBubble}>Add manual bubble region</button>}
             {active?.manualRegion && <button disabled={!api || busy || jobActive || active.hasAppliedMask} title={active.hasAppliedMask ? 'Undo cleaning before deleting this region' : 'Keep linked text and artwork'} onClick={deleteManualBubble}>Delete manual bubble region</button>}
             {document && <>{linkedDialogues.length > 1 && <TypographyLayerList session={typography} dialogues={linkedDialogues} selected={activeDialogue?.id ?? null} onSelect={selectDialogue} />}
@@ -1606,21 +1595,12 @@ export default function App() {
                 spotBrushControls={spotBrushControlsNode}
                 sourceControls={(activeText || active) ? (
                   <div className="source-field-container">
-                    <label htmlFor="source-ocr-text">Original OCR (Source)</label>
-                    <textarea id="source-ocr-text" aria-label="Source transcription" value={activeText ? manualDraft : text} onFocus={()=>{sourceFocused.current=true;}} onBlur={()=>{sourceFocused.current=false;saveSource();}} onChange={event => { unapproveActiveBubble(); if (activeText) setManualDraft(event.target.value); else setText(event.target.value); }} disabled={busy || running} placeholder="Source Japanese / Korean / English text..." />
+                    <label htmlFor="source-ocr-text">Original OCR</label>
+                    <textarea id="source-ocr-text" rows={2} aria-label="Source transcription" value={activeText ? manualDraft : text} onFocus={()=>{sourceFocused.current=true;}} onBlur={()=>{sourceFocused.current=false;saveSource();}} onChange={event => { unapproveActiveBubble(); if (activeText) setManualDraft(event.target.value); else setText(event.target.value); }} disabled={busy || running} placeholder="Original OCR text…" />
                   </div>
                 ) : null}
-                sourceOptions={<>
-                  <details><summary>Source &amp; Box Options</summary>
-                    {detectionMode === 'text' && activeText && <button disabled={!api || busy || jobActive} onClick={() => translate('text')}>Translate this text</button>}
-                    {detectionMode === 'bubble' && active && <button disabled={!api || busy || jobActive} onClick={() => translate('bubble')}>Translate this bubble</button>}
-                    {activeText && <button disabled={busy || jobActive} onClick={()=>api && void action(async()=>{await flushEdits();const job=await api.post<Job>(`/v1/text-regions/${activeText.id}/ocr`,{device:'cpu',language:'auto'});setState(previous=>({...previous,job}));})}>Retry OCR for this region</button>}
-                    {activeText && <><label>Source bounds<input value={cropDraft} onChange={e => setCropDraft(e.target.value)} /></label><label>Reading direction<select value={directionDraft} onChange={e => setDirectionDraft(e.target.value)}><option value="unspecified">Unspecified</option><option value="vertical">Vertical</option><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label><button onClick={() => api && void action(async () => { const parts=cropDraft.split(',').map(v => v.trim()); if(parts.length!==4 || parts.some(v => !/^\d+$/.test(v))) throw new Error('Enter four integer coordinates.'); setState(await api.post<State>(`/v1/text-regions/${activeText.id}`,{rect:parts.map(Number),direction:directionDraft})); setPreview(null);setMaskUrl(null); })}>Apply source bounds</button><button disabled={busy || running} onClick={() => moveReadingOrder(-1)}>Read earlier</button><button disabled={busy || running} onClick={() => moveReadingOrder(1)}>Read later</button><label>Raw OCR original<textarea readOnly value={activeText.ocr?.raw_text ?? ''}/></label></>}
-                  </details>
-                </>}
               /></>}
           </> : <>
-            <p className="text-[11px] text-[#8A909E] m-0 mb-2">Click any cleaned bubble on the canvas to type text &amp; adjust styling.</p>
             <TypographyControls
               api={api}
               session={typography}
@@ -1636,12 +1616,11 @@ export default function App() {
         </section>
       </InspectorDock><DockResizeHandle side="right" width={rightWidth} minimum={280} maximum={320} onResize={setRightWidth} /></div>}
     </main>
-    <EngineStatusBar activeBubbleLabel={activeBubbleLabel} bubbleSummary={bubbleSummary} zoom={document && <ViewportZoomControls controller={viewport} />} connected={Boolean(api)} document={displayDocument} job={state.job} selected={selected.size} tool={tool} controller={viewport} onCancel={() => api && state.job && void action(async () => { await api.post(`/v1/jobs/${state.job!.id}/cancel`); })} />
     </>
     )}
     {operationMessage && <div className="operation-overlay"><div className="operation-card"><div className="operation-spinner" role="progressbar" /><p role="status">{operationMessage}</p><progress aria-label="Operation progress" max={1} value={activeJob && typeof activeJob.progress === 'number' && activeJob.progress > 0 ? Math.min(1, activeJob.progress) : operationProgress} />{activeJob && <button disabled={activeJob.cancelRequested} onClick={() => { if (api) void api.post(`/v1/jobs/${activeJob.id}/cancel`).catch(reportError); }}>{activeJob.cancelRequested ? 'Cancelling…' : 'Cancel'}</button>}</div></div>}
     {textEditor && <SourceTextDialog session={textEditor} busy={busy} error={textEditorError} onClose={() => { if (!busy) setTextEditor(null); }} onSave={value => void saveEditorText(value)} />}
-    {settings && <PreferencesDialog api={api} needsGeminiKey={settings === 'gemini-key'} onClose={() => setSettings(false)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setInpaintEngine(nextSettings.inpainting.defaultEngine); setHealingDilation(nextSettings.inpainting.autoDilation); setMethod(nextSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(false); setRightCollapsed(false); setLeftWidth(150); setRightWidth(300); viewport.reset(); }} />}
+    {settings && <PreferencesDialog api={api} needsGeminiKey={settings === 'gemini-key'} onClose={() => setSettings(false)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setInpaintEngine(nextSettings.inpainting.defaultEngine); setHealingDilation(nextSettings.inpainting.autoDilation); setMethod(nextSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(false); setRightCollapsed(false); setLeftWidth(150); setRightWidth(280); viewport.reset(); }} />}
     {exportOpen && document && api && (
       <QuickExportDialog
         onClose={() => setExportOpen(false)}

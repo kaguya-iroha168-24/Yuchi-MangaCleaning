@@ -1,10 +1,12 @@
 import { useRef, type ReactNode } from 'react';
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Download,
   FolderOpen,
+  Home,
   Languages,
+  Loader2,
   MousePointer2,
   Paintbrush,
   PanelLeftClose,
@@ -18,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { Bubble, DocumentState, Job } from '../api';
 import type { ViewportController } from '../ui/viewport';
-import { MangaCleanLogo, ExportTrayIcon } from './MangaCleanIcons';
+import { MangaCleanLogo } from './MangaCleanIcons';
 
 export type StudioTool =
   | 'select'
@@ -116,6 +118,8 @@ export function UndoRedoMenu({
 
 export function StudioHeader(props: {
   processing?: boolean;
+  scanBusy?: boolean;
+  translateBusy?: boolean;
   tools?: ReactNode;
   document: DocumentState | null;
   busy: boolean;
@@ -143,35 +147,26 @@ export function StudioHeader(props: {
   isHome?: boolean;
 }) {
   const file = props.document;
-  const name = (file?.projectName || file?.sourceName || 'Untitled').replace(/\.mangaclean$/i, '');
   const allPages = props.detectAll && props.pageCount > 1;
 
   return (
     <header className="studio-header">
-      {/* Left: Home, Brand, Project Name, Compact Page Stepper */}
+      {/* Left: Home icon, Yuchi brand, Compact Page Stepper */}
       <div className="studio-brand">
         {props.onHome && (
           <button
             type="button"
             onClick={props.onHome}
-            className="chrome-button flex items-center gap-1 px-2"
-            style={{ width: 'auto', height: 28, fontSize: 11, fontWeight: 500 }}
+            className="chrome-button header-icon-btn w-8 h-8 inline-flex items-center justify-center rounded-md"
+            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
             title="Back to Home"
             aria-label="Home"
           >
-            <ArrowLeft size={13} />
-            <span>Home</span>
+            <Home size={15} />
           </button>
         )}
         <MangaCleanLogo size={18} />
-        <div>
-          <strong>Yuchi</strong>
-          <small>PCD Pipeline</small>
-        </div>
-      </div>
-
-      <div className="studio-project" title={name}>
-        <span>{name}</span>
+        <strong>Yuchi</strong>
       </div>
 
       {props.pages && (
@@ -200,60 +195,73 @@ export function StudioHeader(props: {
         </div>
       )}
 
-      {/* Center: Canvas Tools, Scope Toggle, 1. Scan & Clean, 2. Translate */}
+      {/* Center: Canvas Tools, Compact Scope Pill (1P | All), Icon-Only Scan & Translate */}
       <div className="header-actions justify-center">
         {props.tools}
 
-        <div className="flex items-center bg-[#101218] border border-[#232732] rounded-md p-0.5 gap-0.5" role="group" aria-label="Pipeline Scope">
+        <div
+          className="flex items-center bg-[#101218] border border-[#232732] rounded-md p-0.5 gap-0.5"
+          role="group"
+          aria-label="Pipeline Scope"
+          title="Scope: Current Page vs All Pages"
+        >
           <button
             type="button"
             onClick={() => { if (allPages) props.onToggleAll(); }}
             disabled={!props.canScan}
-            className={`h-6 px-2 rounded text-[10px] font-medium border-0 cursor-pointer transition-colors ${
+            title="Scope: Current Page vs All Pages"
+            aria-label="Current Page (1P)"
+            aria-pressed={!allPages}
+            className={`h-6 px-2 rounded text-[11px] font-medium border-0 cursor-pointer transition-colors ${
               !allPages ? 'bg-[#232836] text-white' : 'bg-transparent text-[#8A909E] hover:text-white'
             }`}
+            style={{ minHeight: 24, padding: '0 7px' }}
           >
-            Current Page
+            1P
           </button>
           <button
             type="button"
             onClick={() => { if (!allPages && props.pageCount > 1) props.onToggleAll(); }}
             disabled={!props.canScan || props.pageCount < 2}
-            className={`h-6 px-2 rounded text-[10px] font-medium border-0 cursor-pointer transition-colors disabled:opacity-40 ${
+            title="Scope: Current Page vs All Pages"
+            aria-label="All Pages"
+            aria-pressed={allPages}
+            className={`h-6 px-2 rounded text-[11px] font-medium border-0 cursor-pointer transition-colors disabled:opacity-40 ${
               allPages ? 'bg-[#E11D48]/20 text-[#FB7185]' : 'bg-transparent text-[#8A909E] hover:text-white'
             }`}
-            title="Apply Scan & Translate to all pages in this chapter"
+            style={{ minHeight: 24, padding: '0 7px' }}
           >
-            All Pages
+            All
           </button>
         </div>
 
         <div className="header-pipeline-group" role="group" aria-label="Pipeline Actions">
           <button
             type="button"
-            className="pipeline-action-btn"
+            className="w-8 h-8 inline-flex items-center justify-center bg-[#1A1E29] hover:bg-[#252B3B] text-[#F59E0B] border border-[#2A3040] rounded-md transition-colors cursor-pointer"
+            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
             disabled={!props.canScan}
             onClick={props.onProcess}
-            title={`Run Bubble/Text Detection & Inpainting on ${allPages ? `all ${props.pageCount} pages` : 'this page'} (Ctrl+Shift+S)`}
+            title="Scan & Clean (Detect + Inpaint)"
+            aria-label="Scan & Clean (Detect + Inpaint)"
           >
-            <Sparkles size={13} className="text-[#FBBF24]" />
-            <span>1. Scan &amp; Clean</span>
+            {props.scanBusy ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
           </button>
           <button
             type="button"
-            className="pipeline-action-btn"
-            style={{ background: '#E11D48', borderColor: '#E11D48', color: '#FFFFFF' }}
-            title={`Translate & Render overlay on ${allPages ? `all ${props.pageCount} pages` : 'this page'}`}
+            className="w-8 h-8 inline-flex items-center justify-center bg-[#E11D48] hover:bg-[#BE123C] text-white rounded-md shadow-sm transition-colors cursor-pointer"
+            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0, borderColor: '#E11D48' }}
+            title="Translate (AI Translation)"
+            aria-label="Translate (AI Translation)"
             disabled={!props.onTranslate || props.busy || props.processing}
             onClick={() => props.onTranslate?.(allPages ? 'chapter' : 'page')}
           >
-            <Languages size={13} />
-            <span>2. Translate</span>
+            {props.translateBusy ? <Loader2 size={15} className="animate-spin" /> : <Languages size={15} />}
           </button>
         </div>
       </div>
 
-      {/* Right: Undo, Redo, Save, Export, Settings */}
+      {/* Right: Undo, Redo, Save, Export Icon, Settings */}
       <div className="header-document-actions">
         <UndoRedoMenu
           document={file}
@@ -265,12 +273,14 @@ export function StudioHeader(props: {
         />
         <button
           type="button"
-          className="atelier-export-btn"
+          className="chrome-button header-icon-btn w-8 h-8 inline-flex items-center justify-center rounded-md"
+          style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
           disabled={!file || props.busy || props.processing}
           onClick={props.onExport}
+          title="Export"
+          aria-label="Export"
         >
-          <ExportTrayIcon size={14} />
-          <span>Export</span>
+          <Download size={15} />
         </button>
         <ChromeButton label="Settings (Ctrl+,)" onClick={props.onSettings}>
           <Settings2 size={15} />
