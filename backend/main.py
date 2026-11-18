@@ -708,6 +708,140 @@ def _rollback_snapshot(doc: Document, snapshot: dict) -> None:
         setattr(doc, key, value)
 
 
+class PageResizeRequest(BaseModel):
+    width: int = Field(ge=64, le=12000)
+    height: int = Field(ge=64, le=12000)
+    scope: Literal['page', 'chapter'] = 'page'
+
+
+def _resize_mask_binary(mask: np.ndarray | None, width: int, height: int) -> np.ndarray | None:
+    if mask is None:
+        return None
+    resized = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+    return ((resized > 0).astype(np.uint8)) * 255
+
+
+def _scale_rect_bounds(rect, sx: float, sy: float, max_w: int, max_h: int, min_dim: int = 8) -> tuple[int, int, int, int]:
+    rx, ry, rw, rh = rect
+    nx = max(0, min(max_w - min_dim, int(round(rx * sx))))
+    ny = max(0, min(max_h - min_dim, int(round(ry * sy))))
+    nw = max(min_dim, min(max_w - nx, int(round(rw * sx))))
+    nh = max(min_dim, min(max_h - ny, int(round(rh * sy))))
+    return (nx, ny, nw, nh)
+
+
+def _resize_document_in_place(doc: Document, target_w: int, target_h: int) -> bool:
+    old_h, old_w = doc.source.shape[:2]
+    if target_w == old_w and target_h == old_h:
+        return False
+    sx = target_w / old_w
+    sy = target_h / old_h
+    s_font = (sx + sy) * 0.5
+    interp = cv2.INTER_AREA if (target_w * target_h < old_w * old_h) else cv2.INTER_CUBIC
+
+    doc.source = cv2.resize(doc.source, (target_w, target_h), interpolation=interp)
+    doc.working = cv2.resize(doc.working, (target_w, target_h), interpolation=interp)
+    doc.mask = _resize_mask_binary(doc.mask, target_w, target_h)
+    doc.manual_mask = _resize_mask_binary(doc.manual_mask, target_w, target_h)
+    doc.text_clean_mask = _resize_mask_binary(doc.text_clean_mask, target_w, target_h)
+
+    scaled_bubbles = []
+    for bubble in doc.bubbles:
+        b = deepcopy(bubble)
+        nx, ny, nw, nh = _scale_rect_bounds(b.rect, sx, sy, target_w, target_h, min_dim=8)
+        b.rect = (nx, ny, nw, nh)
+        b.__dict__.pop('contours', None)
+        b.interior = _resize_mask_binary(b.interior, nw, nh)
+        b.text = _resize_mask_binary(b.text, nw, nh)
+        b.segmentation = _resize_mask_binary(b.segmentation, nw, nh)
+        if b.last_applied_mask is not None:
+            lh, lw = b.last_applied_mask.shape[:2]
+            if (lh, lw) == (old_h, old_w):
+                b.last_applied_mask = _resize_mask_binary(b.last_applied_mask, target_w, target_h)
+            else:
+                b.last_applied_mask = _resize_mask_binary(b.last_applied_mask, nw, nh)
+        b.last_before = None
+        if isinstance(b.provenance, dict) and 'geometry_basis_v1' in b.provenance:
+            b.provenance = {k: v for k, v in b.provenance.items() if k != 'geometry_basis_v1'}
+        b.text_regions = tuple(
+            _scale_rect_bounds(r, sx, sy, target_w, target_h, min_dim=4)
+            for r in (b.text_regions or ())
+        )
+        scaled_bubbles.append(b)
+    doc.bubbles = scaled_bubbles
+
+    if doc.region_graph is not None:
+        graph = deepcopy(doc.region_graph)
+        for region in graph.text_regions:
+            scaled_r = _scale_rect_bounds(region.rect, sx, sy, target_w, target_h, min_dim=4)
+            region.rect = scaled_r
+            if isinstance(region.provenance, dict):
+                prov = {k: v for k, v in region.provenance.items() if k not in ('layout_rect', 'detected_rect')}
+                if isinstance(prov.get('ocr'), dict):
+                    prov['ocr'] = dict(prov['ocr'], region_rect=list(scaled_r))
+                region.provenance = prov
+        graph.validate(doc.source.shape, doc.bubbles)
+        doc.region_graph = graph
+
+    scaled_dialogues = []
+    for item in doc.dialogues:
+        dw = max(1.0, min(float(target_w), round(item.width * sx, 2)))
+        dh = max(1.0, min(float(target_h), round(item.height * sy, 2)))
+        dx = max(0.0, min(float(target_w - dw), round(item.x * sx, 2)))
+        dy = max(0.0, min(float(target_h - dh), round(item.y * sy, 2)))
+        d = replace(
+            item,
+            x=dx,
+            y=dy,
+            width=dw,
+            height=dh,
+            size=max(8, min(144, int(round(item.size * s_font)))),
+            minimum_size=max(8, min(48, int(round(item.minimum_size * s_font)))),
+            padding=max(0, min(512, int(round(item.padding * s_font)))),
+        )
+        d.validate()
+        scaled_dialogues.append(d)
+    doc.dialogues = scaled_dialogues
+    doc.revision += 1
+    doc.dirty = True
+    return True
+
+
+@app.post('/v1/page/resize')
+def resize_page_route(payload: PageResizeRequest, request: Request):
+    require_auth(request.headers.get('authorization'))
+    with store.lock:
+        check_idle(editing=True)
+        doc = store.require()
+        chapter = getattr(store, 'chapter', None)
+        if payload.scope == 'chapter' and chapter and len(chapter.pages) > 1:
+            original_id = doc.region_graph.page_id
+            try:
+                chapter.flush(store)
+                for page_meta in chapter.pages:
+                    chapter.activate(store, page_meta['id'])
+                    target_doc = store.require()
+                    store.capture(('source', 'working', 'mask', 'manual_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
+                    _resize_document_in_place(target_doc, payload.width, payload.height)
+                    page_meta.update(width=payload.width, height=payload.height)
+                    chapter.flush(store)
+            finally:
+                if chapter.active != original_id:
+                    chapter.activate(store, original_id)
+                clear_render_cache()
+            store.preview = None
+            return public_state()
+
+        store.capture(('source', 'working', 'mask', 'manual_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
+        _resize_document_in_place(doc, payload.width, payload.height)
+        if chapter and chapter.active == doc.region_graph.page_id:
+            chapter.row(chapter.active).update(width=payload.width, height=payload.height)
+            chapter.flush(store)
+        store.preview = None
+        clear_render_cache()
+        return public_state()
+
+
 @app.post('/v1/bubbles/merge')
 def merge_bubbles_route(payload: BoxListRequest, request: Request):
     require_auth(request.headers.get('authorization'))

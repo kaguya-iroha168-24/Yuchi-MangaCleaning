@@ -196,9 +196,23 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
             sub_safe[overlap_y0:overlap_y1, overlap_x0:overlap_x1] = sub_interior
             safe &= sub_safe
 
-    # Extract isolated glyph components within the text box
+    # Extract isolated glyph components within the rounded text box (ChisaText v2.0 blunt corners)
     box_mask = np.zeros((rh, rw), dtype=np.uint8)
-    box_mask[ry0:ry1, rx0:rx1] = 255
+    bw_box, bh_box = rx1 - rx0, ry1 - ry0
+    if min(bw_box, bh_box) >= 16:
+        rad_x = max(2, int(round(bw_box * 0.22)))
+        rad_y = max(2, int(round(bh_box * 0.20)))
+        box_mask[ry0 + rad_y:ry1 - rad_y, rx0:rx1] = 255
+        box_mask[ry0:ry1, rx0 + rad_x:rx1 - rad_x] = 255
+        for cx_c, cy_c in (
+            (rx0 + rad_x, ry0 + rad_y),
+            (rx1 - rad_x - 1, ry0 + rad_y),
+            (rx0 + rad_x, ry1 - rad_y - 1),
+            (rx1 - rad_x - 1, ry1 - rad_y - 1),
+        ):
+            cv2.ellipse(box_mask, (cx_c, cy_c), (rad_x, rad_y), 0, 0, 360, 255, -1)
+    else:
+        box_mask[ry0:ry1, rx0:rx1] = 255
 
     glyphs = (~structural)[labels].astype(np.uint8) * 255
     glyphs &= box_mask

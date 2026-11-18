@@ -86,7 +86,7 @@ class TextDetectionMode(unittest.TestCase):
         graph.add(TextRegion(rect=(3, 3, 9, 9), provenance={'origin': 'automatic_text_detection'}))
         entered, release = Event(), Event()
 
-        def detect(_):
+        def detect(_, **_kwargs):
             entered.set()
             if not release.wait(5):
                 raise TimeoutError('Test did not release the detector')
@@ -162,3 +162,50 @@ class TextDetectionMode(unittest.TestCase):
                                         files={'file': ('ogkalu-roundtrip.mangaclean', BytesIO(target.read_bytes()), 'application/octet-stream')})
             self.assertEqual(reopened.status_code, 200, reopened.text)
             self.assertEqual(main.store.document.region_graph.to_dict(), doc.region_graph.to_dict())
+
+    def test_page_resize_scales_image_bubbles_regions_dialogues_and_supports_undo(self):
+        from mangaclean.core.dialogue import Dialogue
+        graph = self.doc.region_graph
+        region = TextRegion((40, 40, 60, 40), bubble_id=self.bubble.id, source_text='Hello')
+        graph.add(region)
+        dlg = Dialogue(text='Halo', bubble_id=self.bubble.id, source_region_id=region.id, x=40, y=40, width=60, height=40, size=24, minimum_size=10)
+        self.doc.dialogues.append(dlg)
+
+        res = self.post('/v1/page/resize', {'width': 460, 'height': 320, 'scope': 'page'}).json()
+        self.assertEqual((res['document']['width'], res['document']['height']), (460, 320))
+        self.assertEqual(self.doc.source.shape[:2], (320, 460))
+        self.assertEqual(self.doc.bubbles[0].rect, (40, 40, 380, 240))
+        self.assertEqual(self.doc.region_graph.text_regions[0].rect, (80, 80, 120, 80))
+        self.assertEqual((self.doc.dialogues[0].width, self.doc.dialogues[0].size), (120.0, 48))
+
+        undo_res = self.post('/v1/undo').json()
+        self.assertEqual((undo_res['document']['width'], undo_res['document']['height']), (230, 160))
+        self.assertEqual(self.doc.source.shape[:2], (160, 230))
+        self.assertEqual(self.doc.bubbles[0].rect, (20, 20, 190, 120))
+        self.assertEqual((self.doc.dialogues[0].width, self.doc.dialogues[0].size), (60.0, 24))
+
+    def test_editing_allowed_during_text_scan_inpaint_preserves_concurrent_dialogue(self):
+        in_inpaint, release = Event(), Event()
+        original_restore = __import__('backend.workflow', fromlist=['restore_text']).restore_text
+
+        def slow_restore(*args, **kwargs):
+            in_inpaint.set()
+            if not release.wait(5):
+                raise TimeoutError('Inpaint pause did not release')
+            return original_restore(*args, **kwargs)
+
+        # Put clear ink inside box[0] so restore_text is invoked during inpaint loop
+        self.doc.working = self.doc.source.copy()
+        with patch('backend.workflow.restore_text', side_effect=slow_restore):
+            job = self.post('/v1/detect-text').json()
+            try:
+                self.assertTrue(in_inpaint.wait(3))
+                self.assertTrue(main.store.job['editingAllowed'])
+                region_id = self.doc.region_graph.text_regions[0].id
+                added = self.post('/v1/dialogues', {'x': 35, 'y': 40, 'width': 44, 'height': 62, 'text': 'Edit saat scan!', 'source_region_id': region_id}).json()
+                self.assertEqual(len(added['document']['dialogues']), 1)
+            finally:
+                release.set()
+            self.wait('done')
+            self.assertEqual(len(self.doc.dialogues), 1)
+            self.assertEqual(self.doc.dialogues[0].text, 'Edit saat scan!')

@@ -4,7 +4,7 @@ import { PageNavigation } from './ui/pageNavigation';
 import { processingPageIds, processingMessage, refreshJobImages, textCleanHint } from './ui/processing';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@radix-ui/react-tooltip';
-import { ArrowRightLeft, CircleHelp, Combine, Eye, FolderOpen, Layers3, ListOrdered, Paintbrush, Plus, RotateCcw, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, CircleHelp, Combine, Eye, FolderOpen, Layers3, Link2, Link2Off, ListOrdered, Paintbrush, Plus, RotateCcw, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
 import { MangaCleanLogo } from './components/MangaCleanIcons';
 import { Api, ApiError, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
 import { ChapterNavigator } from './components/ChapterNavigator';
@@ -158,6 +158,9 @@ export default function App() {
   const [newDialogue, setNewDialogue] = useState('');
   const [queuedPages, setQueuedPages] = useState<Set<string>>(new Set());
   const [detectAll, setDetectAll] = useState(false);
+  const [resizeWidth, setResizeWidth] = useState('');
+  const [resizeHeight, setResizeHeight] = useState('');
+  const [lockAspect, setLockAspect] = useState(true);
   const [navigatorExpanded, setNavigatorExpanded] = useState(false);
   const appendImport = useRef(false);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -332,6 +335,15 @@ export default function App() {
   useEffect(() => { localStorage.setItem('yuchi-tauri-density', density); }, [density]);
   useEffect(() => { localStorage.setItem('yuchi-tauri-detection-mode', detectionMode); }, [detectionMode]);
   useEffect(() => { localStorage.setItem('yuchi-tauri-include-free-text', String(includeFreeText)); }, [includeFreeText]);
+  useEffect(() => {
+    if (document) {
+      setResizeWidth(String(document.width));
+      setResizeHeight(String(document.height));
+    } else {
+      setResizeWidth('');
+      setResizeHeight('');
+    }
+  }, [document?.pageId, document?.width, document?.height]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Tab' && document && !settings && !exportOpen && !textEditor && !busy && !running) {
@@ -1364,6 +1376,111 @@ export default function App() {
     </div>
   );
 
+  const parsedResizeW = Math.round(Number(resizeWidth));
+  const parsedResizeH = Math.round(Number(resizeHeight));
+  const resizeValid = Number.isFinite(parsedResizeW) && Number.isFinite(parsedResizeH) && parsedResizeW >= 64 && parsedResizeH >= 64 && parsedResizeW <= 12000 && parsedResizeH <= 12000;
+  const resizeDirty = Boolean(document && (parsedResizeW !== document.width || parsedResizeH !== document.height));
+  const resizeScopeAll = Boolean(detectAll && (state.chapter?.pages.length ?? 1) > 1);
+  const applyPageResize = () => {
+    if (!api || !document || busy || running || !resizeValid) return;
+    const scope = resizeScopeAll ? 'chapter' : 'page';
+    void action(async () => {
+      await flushEdits();
+      const next = await api.post<State>('/v1/page/resize', { width: parsedResizeW, height: parsedResizeH, scope });
+      frames.clearCache();
+      await refresh(api, true, next, () => viewport.reset());
+      setSaveNotice(`Resized ${scope === 'chapter' ? 'all pages' : 'page'} to ${parsedResizeW} × ${parsedResizeH}px.`);
+    }, `Resizing ${scope === 'chapter' ? 'all pages' : 'page'}…`);
+  };
+  const pageDimensionsNode = document ? (
+    <div className="spot-brush-section flex flex-col gap-2 pt-2 border-t border-[#222633]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">Dimensions (px)</span>
+        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#1A1E29] border border-[#2A3040] text-[#D0D5DD] tabular-nums">
+          {resizeScopeAll ? 'All Pages' : `${document.width}×${document.height}`}
+        </span>
+      </div>
+      <div className="flex items-end gap-1.5">
+        <label className="flex flex-col gap-1 flex-1 min-w-0 m-0">
+          <span className="text-[9px] font-semibold uppercase tracking-wider text-[#6B7280] text-center">Width</span>
+          <input
+            type="number"
+            aria-label="Page width (px)"
+            min={64}
+            max={12000}
+            value={resizeWidth}
+            disabled={!api || busy || running}
+            onChange={event => {
+              const raw = event.target.value;
+              setResizeWidth(raw);
+              if (lockAspect && document.width > 0) {
+                const n = Number(raw);
+                if (Number.isFinite(n) && n > 0) {
+                  setResizeHeight(String(Math.max(64, Math.min(12000, Math.round((n * document.height) / document.width)))));
+                }
+              }
+            }}
+            className="w-full h-7 px-2 rounded bg-[#14171F] border border-[#2A3040] text-[#F3F4F6] text-[11px] font-semibold text-center tabular-nums"
+          />
+        </label>
+        <button
+          type="button"
+          aria-label="Lock aspect ratio"
+          aria-pressed={lockAspect}
+          disabled={!api || busy || running}
+          onClick={() => setLockAspect(value => !value)}
+          title={lockAspect ? 'Aspect ratio locked (click to unlock)' : 'Aspect ratio unlocked (click to lock)'}
+          className={`h-7 w-7 shrink-0 inline-flex items-center justify-center rounded border transition-colors ${lockAspect ? 'bg-[#E11D48] border-[#E11D48] text-white' : 'bg-[#1A1E29] border-[#2A3040] text-[#8A909E] hover:text-[#F3F4F6]'}`}
+        >
+          {lockAspect ? <Link2 size={12} /> : <Link2Off size={12} />}
+        </button>
+        <label className="flex flex-col gap-1 flex-1 min-w-0 m-0">
+          <span className="text-[9px] font-semibold uppercase tracking-wider text-[#6B7280] text-center">Height</span>
+          <input
+            type="number"
+            aria-label="Page height (px)"
+            min={64}
+            max={12000}
+            value={resizeHeight}
+            disabled={!api || busy || running}
+            onChange={event => {
+              const raw = event.target.value;
+              setResizeHeight(raw);
+              if (lockAspect && document.height > 0) {
+                const n = Number(raw);
+                if (Number.isFinite(n) && n > 0) {
+                  setResizeWidth(String(Math.max(64, Math.min(12000, Math.round((n * document.width) / document.height)))));
+                }
+              }
+            }}
+            className="w-full h-7 px-2 rounded bg-[#14171F] border border-[#2A3040] text-[#F3F4F6] text-[11px] font-semibold text-center tabular-nums"
+          />
+        </label>
+      </div>
+      <div className="control-pair">
+        <button
+          type="button"
+          className={`studio-action ${resizeDirty && resizeValid ? 'primary' : ''}`}
+          disabled={!api || busy || running || !resizeValid || (!resizeDirty && !resizeScopeAll)}
+          onClick={applyPageResize}
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          className="studio-action"
+          disabled={!api || busy || running || !resizeDirty}
+          onClick={() => {
+            setResizeWidth(String(document.width));
+            setResizeHeight(String(document.height));
+          }}
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   const spotBrushControlsNode = (
     <div className="spot-brush-section flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -1613,6 +1730,7 @@ export default function App() {
               spotBrushControls={spotBrushControlsNode}
             />
           </>}
+          {pageDimensionsNode}
         </section>
       </InspectorDock><DockResizeHandle side="right" width={rightWidth} minimum={280} maximum={320} onResize={setRightWidth} /></div>}
     </main>

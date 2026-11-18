@@ -357,6 +357,49 @@ class GeminiTranslation(unittest.TestCase):
                 })
                 client.post('/v1/translation/settings', headers=headers, json={'clear': True})
 
+    def test_token_optimization_dedupe_cache_and_thinking_budget(self):
+        from backend.translation import _TRANSLATION_CACHE
+        _TRANSLATION_CACHE.clear()
+        reply = Mock(status=200)
+        reply.read.return_value = json.dumps({'candidates': [{'content': {'parts': [{'text': '[{"id":0,"text":"Apa?"}]'}]}}]}).encode()
+        with patch('backend.translation.http.client.HTTPSConnection') as conn:
+            conn.return_value.getresponse.return_value = reply
+            adapter = Gemini('gemini-3.5-flash-lite', 'fake-test-key-1234567')
+            self.assertEqual(adapter.translate(['  What?  ']), ['Apa?'])
+            req_body = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertEqual(req_body['generationConfig'].get('thinkingConfig'), {'thinkingBudget': 0})
+            self.assertNotIn(' ', conn.return_value.request.call_args.args[2].decode()[:30])
+
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        source = np.full((120, 120, 3), 255, np.uint8)
+        graph = RegionGraph.for_legacy(source, 'dedupe.png')
+        r1 = TextRegion((10, 10, 40, 20), source_text='Same line')
+        r2 = TextRegion((60, 10, 40, 20), source_text='Same line')
+        r3 = TextRegion((10, 40, 40, 20), source_text='...!!')
+        graph.add(r1)
+        graph.add(r2)
+        graph.add(r3)
+        main.store.document = doc = main.Document(source, source.copy(), 'dedupe.png', np.zeros((120, 120), np.uint8), region_graph=graph)
+        main.store.chapter = main.store.job = None
+        with patch('backend.translation.Gemini.translate', return_value=['Halo.']):
+            self.assertEqual(client.post('/v1/translation/settings', headers=headers,
+                json={'model': 'gemini-3.5-flash-lite', 'key': 'fake-test-key-1234567'}).status_code, 200)
+        try:
+            with patch('backend.translation.Gemini.translate', return_value=['Baris sama']) as tx:
+                self.assertEqual(client.post('/v1/translation/start', headers=headers,
+                    json={'pageId': graph.page_id, 'scope': 'page'}).status_code, 200)
+                deadline = monotonic() + 5
+                while main.store.job['status'] == 'running' and monotonic() < deadline:
+                    sleep(.01)
+                self.assertEqual(main.store.job['status'], 'done', main.store.job)
+                tx.assert_called_once_with(['Same line'])
+            by_src = {d.source_region_id: d.text for d in doc.dialogues}
+            self.assertEqual(by_src, {r1.id: 'Baris sama', r2.id: 'Baris sama', r3.id: '...!!'})
+        finally:
+            _TRANSLATION_CACHE.clear()
+            client.post('/v1/translation/settings', headers=headers, json={'clear': True})
+
 
 if __name__ == '__main__':
     unittest.main()

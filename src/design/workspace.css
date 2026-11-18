@@ -131,15 +131,15 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
 .layer-control select {width:100%;min-width:0}
 .text-region-handle {width:24px;height:24px;background:transparent!important;border:0!important;box-shadow:none!important}
 .text-region-handle:after {content:'';position:absolute;inset:7px;background:var(--studio-accent);border:1px solid var(--studio-line)}
-.candidate-region-box {border:1.5px solid var(--status-raw);box-shadow:0 0 0 1px var(--studio-shadow);background:transparent;transition:border-color 120ms ease-out}
+.candidate-region-box {border:1.5px solid var(--status-raw);border-radius:22% / 20%;box-shadow:none;background:transparent;transition:border-color 120ms ease-out}
 .candidate-region-box.status-raw {border-color:var(--status-raw)}
 .candidate-region-box.status-draft {border-color:var(--status-draft)}
 .candidate-region-box.status-done {border-color:var(--status-done)}
 .candidate-region-box.status-error {border-color:var(--status-error);border-style:dashed}
 .candidate-region-box.status-excluded {border-color:var(--status-excluded);border-style:dashed;opacity:.45}
 .candidate-region-box.needs-review {border-color:var(--studio-accent-ink);border-style:dashed}
-.candidate-region-box.is-selected {border:2px solid var(--studio-accent);background:color-mix(in srgb,var(--studio-accent) 9%,transparent);box-shadow:0 0 0 2px var(--focus-ring)}
-.candidate-number {position:absolute;left:0;top:-20px;padding:1px 5px;color:#FFFFFF;background:var(--status-raw);font-size:11px;font-family:var(--font-mono, monospace);font-weight:700;line-height:16px;border-radius:3px 3px 0 0;white-space:nowrap}
+.candidate-region-box.is-selected {border:2px solid var(--studio-accent);border-radius:22% / 20%;background:color-mix(in srgb,var(--studio-accent) 9%,transparent);box-shadow:0 0 0 2px var(--focus-ring)}
+.candidate-number {position:absolute;left:6%;top:-18px;padding:0 5px;color:#FFFFFF;background:var(--status-raw);font-size:10px;font-family:var(--font-mono, monospace);font-weight:700;line-height:16px;border-radius:4px 4px 0 0;white-space:nowrap}
 .candidate-number.status-raw {background:var(--status-raw);color:#FFF}
 .candidate-number.status-draft {background:var(--status-draft);color:#000}
 .candidate-number.status-done {background:var(--status-done);color:#FFF}

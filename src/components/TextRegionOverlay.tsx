@@ -109,7 +109,7 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
               {props.candidate && <span className={`candidate-number ${statusClass}`}>{String(region.number ?? index+1).padStart(2,'0')}{props.reviewIds?.has(region.id) ? ' · Review' : ''}</span>}
               {region.overflow && <span className="overflow-warning-badge" title="Text exceeds bubble bounds">! Overflow</span>}
             </>}
-        {props.numberedText && !props.reorderMode && <span className="source-detection-number">T{String(region.number ?? index+1).padStart(2,'0')}</span>}
+        {props.numberedText && !props.reorderMode && <span className="source-detection-number">{String(region.number ?? index+1).padStart(2,'0')}</span>}
         {cover && raster?.coverPng && <img className="typography-cover" src={`data:image/png;base64,${raster.coverPng}`} style={{ left: (cover[0] - x) * props.scale, top: (cover[1] - y) * props.scale, width: cover[2] * props.scale, height: cover[3] * props.scale }} draggable={false} alt="" />}
         {useFallbackText && lp ? (
           <div

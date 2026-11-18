@@ -90,6 +90,7 @@ def register(namespace):
                             if store.job and store.job['id'] == job:
                                 store.job.update(message=f'{action_label}…', progress=base_progress + page_slice * 0.15)
                         candidates = list(locate_text(source, bubbles, include_free_text=getattr(payload, 'include_free_text', True)))
+                        captured_text_scan_undo = False
                         with store.lock:
                             check(job, page_id)
                             if store.job and store.job['id'] == job:
@@ -99,23 +100,33 @@ def register(namespace):
                             count = merge_text_candidates(graph, candidates, doc.dialogues)
                             graph.reading_order = [r.id for r in sort_items_manga_rtl(graph.text_regions, lambda r: r.rect)]
                             graph.validate(doc.source.shape, doc.bubbles)
+                            if graph != doc.region_graph:
+                                store.capture(('region_graph', 'working', 'text_clean_mask'))
+                                captured_text_scan_undo = True
+                                doc.region_graph = graph
+                                doc.revision += 1
+                                doc.dirty = True
+                                store.preview = None
                             working_img = doc.working.copy()
                             artwork_locked = doc.composition.get('artwork_locked')
                             doc_bubbles = tuple(doc.bubbles)
 
                         total_regions = len(graph.text_regions)
+                        version += 1
                         if len(ids) == 1:
                             init_msg = f'Detecting text (1/{max(1, total_regions)})…'
                             with store.lock:
                                 if store.job and store.job['id'] == job:
-                                    store.job.update(message=init_msg, progress=0.30 if total_regions > 0 else 1.0)
+                                    store.job.update(stage='clean', editingAllowed=True, result=dict(stateVersion=version),
+                                                     message=init_msg, progress=0.30 if total_regions > 0 else 1.0)
                         else:
                             est_total = max(total_bubbles_in_chapter, cumulative_text_regions + total_regions + (len(ids) - page_number - 1) * max(1, total_regions))
                             global_idx = cumulative_text_regions + 1
                             global_total = max(global_idx, est_total)
                             with store.lock:
                                 if store.job and store.job['id'] == job:
-                                    store.job.update(message=f'{action_label} · ({global_idx}/{global_total})…', progress=base_progress + page_slice * 0.30)
+                                    store.job.update(stage='clean', editingAllowed=False, result=dict(stateVersion=version),
+                                                     message=f'{action_label} · ({global_idx}/{global_total})…', progress=base_progress + page_slice * 0.30)
 
                         clean_method = _resolve_inpaint_method(getattr(payload, 'inpaint_method', 'auto'))
                         text_mask_accum = np.zeros(working_img.shape[:2], np.uint8)
@@ -160,17 +171,10 @@ def register(namespace):
                         with store.lock:
                             check(job, page_id)
                             doc = store.require()
-                            graph_changed = (graph != doc.region_graph)
                             mask_found = bool(np.any(text_mask_accum))
-                            if working_changed or graph_changed or mask_found:
-                                keys_to_capture = []
-                                if graph_changed:
-                                    keys_to_capture.append('region_graph')
-                                if working_changed:
-                                    keys_to_capture.append('working')
-                                store.capture(tuple(keys_to_capture) if keys_to_capture else None)
-                                if graph_changed:
-                                    doc.region_graph = graph
+                            if working_changed or mask_found:
+                                if not captured_text_scan_undo:
+                                    store.capture(('working', 'text_clean_mask'))
                                 if working_changed:
                                     doc.working = working_img
                                 if mask_found:
@@ -250,7 +254,7 @@ def register(namespace):
                         region_ids=[] if payload.skip_ocr else [r.id for r in graph.text_regions if not r.bubble_id or not next((b.provenance.get('excluded') for b in doc.bubbles if b.id==r.bubble_id),False)]
                         if not payload.skip_ocr:
                             version+=1
-                            store.job.update(stage='ocr',editingAllowed=len(ids)==1 and not payload.automatic_clean,currentPageId=page_id,result=dict(stateVersion=version),message=f'Processing page {page_number+1} of {len(ids)} · text recognition')
+                            store.job.update(stage='ocr',editingAllowed=(len(ids)==1),currentPageId=page_id,result=dict(stateVersion=version),message=f'Processing page {page_number+1} of {len(ids)} · text recognition')
                     for index,identifier in enumerate(region_ids):
                         with store.lock:
                             check(job,page_id);doc=store.require();region=doc.region_graph.region(identifier)
@@ -289,7 +293,8 @@ def register(namespace):
                             doc.composition = m.page_composition({**doc.composition, 'text_mode': output_mode})
                             doc.revision += 1; doc.dirty = True; store.preview = None
                         if payload.automatic_clean:
-                            store.job.update(stage='clean',editingAllowed=False,message=f'Processing page {page_number+1} of {len(ids)} · cleaning')
+                            version+=1
+                            store.job.update(stage='clean',editingAllowed=(len(ids)==1),result=dict(stateVersion=version),message=f'Processing page {page_number+1} of {len(ids)} · cleaning')
                             summary=clean_page(m,lambda:check(job,page_id), method=_resolve_inpaint_method(getattr(payload, 'inpaint_method', 'auto')))
                             cleaned+=len(summary['cleanedIds']);skipped+=len(summary['skipped']);already+=len(summary['alreadyProcessedIds'])
                             page_results.append(dict(pageId=page_id,cleaned=len(summary['cleanedIds']),skipped=len(summary['skipped']),alreadyProcessed=len(summary['alreadyProcessedIds'])))
