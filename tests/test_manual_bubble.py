@@ -129,6 +129,110 @@ class ManualBubble(unittest.TestCase):
         np.testing.assert_array_equal(loaded['source'], self.source)
         np.testing.assert_array_equal(loaded['clean'], healed)
 
+    def test_multi_stroke_manga_roi_inpainting_bridges_lines_and_respects_eraser(self):
+        import cv2
+        from mangaclean.core.manga_inpaint import restore_manga_roi
+
+        art = np.full((120, 120, 3), 255, np.uint8)
+        art[38:41, :] = 0  # horizontal panel divider
+        for lx in range(12, 108, 8):
+            art[43:115, lx:lx + 2] = 0  # crisp vertical speed-lines
+        # Paint fake SFX smudge across divider & speed-lines, leaving outer anchor art untouched
+        sfx_img = art.copy()
+        cv2.circle(sfx_img, (60, 52), 9, (180, 180, 180), -1)
+
+        graph = RegionGraph.for_legacy(sfx_img, 'sfx.png')
+        main.store.document = main.Document(sfx_img, sfx_img.copy(), 'sfx.png', np.zeros((120, 120), np.uint8), region_graph=graph)
+        res = self.client.post('/v1/healing/roi', headers=self.headers, json={
+            'pageId': graph.page_id,
+            'strokes': [
+                {'points': [[58, 52], [62, 52]], 'radius': 8, 'mode': 'add'},
+                {'points': [[15, 15]], 'radius': 6, 'mode': 'add'},
+                {'points': [[15, 15]], 'radius': 8, 'mode': 'erase'},
+            ],
+            'dilation': 1,
+            'contextPadding': 40,
+            'engine': 'local',
+        })
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()['result']
+        self.assertEqual(body['method'], 'Local LaMa ONNX')
+        self.assertGreater(body['changedPixels'], 20)
+        healed = main.store.document.working
+        # Erased region around (15, 15) must remain completely untouched
+        np.testing.assert_array_equal(healed[:25, :25], sfx_img[:25, :25])
+        # Vertical speed-line column x=60 (56..64 has speed-line x=60) should recover dark ink inside healed area
+        self.assertLess(int(np.min(healed[48:58, 58:63])), 100)
+
+        # AI mode must composite only within mask and safely fall back to local when offline
+        roi_mask = np.zeros((120, 120), np.uint8)
+        roi_mask[44:60, 52:68] = 255
+        with patch('mangaclean.core.manga_inpaint._try_gemini_ai_inpaint', return_value=(None, 'offline')):
+            fallback = restore_manga_roi(sfx_img, roi_mask, engine='ai')
+            self.assertEqual(fallback.method, 'Local LaMa ONNX')
+            self.assertEqual(fallback.outside_changed_pixels, 0)
+
+    def test_healed_mask_skips_detect_text_and_survives_delete_box(self):
+        from copy import deepcopy
+        from time import monotonic, sleep
+        from backend.workflow import _resolve_inpaint_method
+        from mangaclean.core.region_graph import TextRegion
+        from mangaclean.core.text_cleaning import AUTO
+
+        self.assertEqual(_resolve_inpaint_method('auto'), AUTO)
+
+        art = np.full((160, 160, 3), 255, np.uint8)
+        for gx in (38, 56, 74):
+            art[26:38, gx:gx + 10] = 0  # glyph-sized upper text letters
+        art[114:130, 36:104] = 0        # bottom SFX ("CUNE") to be Spot-Brush removed
+        graph = RegionGraph.for_legacy(art, 'sfx-guard.png')
+        main.store.document = doc = main.Document(art, art.copy(), 'sfx-guard.png', np.zeros((160, 160), np.uint8), region_graph=graph)
+
+        # 1) Remove lower SFX with Spot Brush
+        res = self.client.post('/v1/healing/roi', headers=self.headers, json={
+            'pageId': graph.page_id,
+            'strokes': [{'points': [[38, 122], [102, 122]], 'radius': 10, 'mode': 'add'}],
+            'dilation': 0,
+            'contextPadding': 40,
+            'engine': 'local',
+        })
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertIsNotNone(doc.healed_mask)
+        self.assertTrue(np.any(doc.healed_mask[114:130, 36:104] > 0))
+        healed_patch = doc.working[110:134, 30:110].copy()
+
+        # 2) Scan & Clean (detect-text) skips already-healed SFX but keeps and cleans normal text box
+        boxes = [((30, 20, 80, 24), 0.90), ((30, 110, 80, 24), 0.92)]
+        with patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=boxes):
+            start = self.client.post('/v1/detect-text', headers=self.headers, json={})
+            self.assertEqual(start.status_code, 200, start.text)
+            deadline = monotonic() + 5
+            while main.store.job and main.store.job['status'] == 'running' and monotonic() < deadline:
+                sleep(0.01)
+            self.assertEqual(main.store.job['status'], 'done', main.store.job)
+
+        self.assertEqual(len(doc.region_graph.text_regions), 1)
+        self.assertEqual(doc.region_graph.text_regions[0].rect, (30, 20, 80, 24))
+        self.assertGreater(int(np.min(doc.working[26:38, 38:84])), 200)
+        np.testing.assert_array_equal(doc.working[110:134, 30:110], healed_patch)
+
+        # 3) Deleting an overlapping box restores unhealed source pixels while preserving healed SFX pixels
+        overlap = TextRegion((20, 100, 100, 44), source_text='SFX')
+        next_graph = deepcopy(doc.region_graph)
+        next_graph.add(overlap)
+        doc.region_graph = next_graph
+        doc.working[102:106, 22:28] = 128
+        del_res = self.client.post(f'/v1/text-regions/{overlap.id}/delete', headers=self.headers)
+        self.assertEqual(del_res.status_code, 200, del_res.text)
+        # Unhealed corner restores to source white; healed SFX strip retains healed_patch
+        np.testing.assert_array_equal(doc.working[102:106, 22:28], art[102:106, 22:28])
+        np.testing.assert_array_equal(doc.working[114:130, 36:104], healed_patch[4:20, 6:74])
+
+        # 4) Resize scales healed_mask cleanly
+        rz = self.client.post('/v1/page/resize', headers=self.headers, json={'width': 320, 'height': 320, 'scope': 'page'})
+        self.assertEqual(rz.status_code, 200, rz.text)
+        self.assertEqual(doc.healed_mask.shape[:2], (320, 320))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -248,8 +248,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 @media (max-width: 1250px) { .studio-brand small { display: none; } .studio-brand strong { font-size: 10px; } .studio-header { gap: 6px; } .workflow-stepper button span { display: none; } .workflow-stepper button { padding: 4px; } }
 @media (max-height: 680px) { .navigator-preview { height: 98px; } .navigator-preview > img { max-height: 50px; } .loupe-placeholder { min-height: 80px; } .page-preview { height: 85px; } }
 .text-region-overlays { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
-.text-region-box { position:absolute; border:1px dashed var(--studio-line); border-radius:22% / 20%; touch-action:none; cursor:move; min-width:1px; min-height:1px; outline:none; }
-.source-detection-box:not(.is-selected) { border:1.5px solid var(--status-raw); border-radius:22% / 20%; }
+.text-region-box { position:absolute; border:1px dashed var(--studio-line); border-radius:18px; touch-action:none; cursor:move; min-width:1px; min-height:1px; outline:none; }
+.source-detection-box:not(.is-selected) { border:1.5px solid var(--status-raw); border-radius:18px; }
 .source-detection-number { position:absolute; left:6%; top:-18px; color:#fff; background:var(--status-raw); padding:0 5px; border-radius:4px 4px 0 0; font-size:10px; font-family:var(--font-mono, monospace); font-weight:700; line-height:16px; white-space:nowrap; }
 .text-region-box.is-selected, .text-region-box:focus-visible { border:2px solid var(--studio-line); }
 .text-region-handle { position:absolute; width:9px; height:9px; background:var(--studio-elevated); border:1px solid var(--studio-line); pointer-events:auto; }

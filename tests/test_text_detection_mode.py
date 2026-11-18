@@ -209,3 +209,14 @@ class TextDetectionMode(unittest.TestCase):
             self.wait('done')
             self.assertEqual(len(self.doc.dialogues), 1)
             self.assertEqual(self.doc.dialogues[0].text, 'Edit saat scan!')
+
+    def test_tall_vertical_strip_selection_preserves_top_and_bottom_text(self):
+        from mangaclean.services.cleaning_pipeline import prepare_text_selection
+
+        page = np.full((920, 120, 3), 255, np.uint8)
+        # Tall narrow strip (48x900) with glyph-sized ink near top (y=16..30) and bottom (y=878..892) corners
+        page[16:30, 38:52] = 0
+        page[878:892, 38:52] = 0
+        mask, _ = prepare_text_selection(page, (30, 10, 48, 900))
+        self.assertGreater(int(np.count_nonzero(mask[16:30, 38:52])), 100)
+        self.assertGreater(int(np.count_nonzero(mask[878:892, 38:52])), 100)

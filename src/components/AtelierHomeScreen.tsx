@@ -150,7 +150,7 @@ export const AtelierHomeScreen: React.FC<AtelierHomeScreenProps> = ({
       {/* Minimal Header (48px) */}
       <header className="h-12 shrink-0 px-5 bg-[#111319] border-b border-[#1E222B] flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <MangaCleanLogo size={20} />
+          <MangaCleanLogo size={24} />
           <div className="flex items-center gap-2.5">
             <strong className="text-[14px] font-bold tracking-tight text-white">Yuchi</strong>
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#181B24] border border-[#252A36] text-[#9BA1AE]">

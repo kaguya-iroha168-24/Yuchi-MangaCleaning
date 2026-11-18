@@ -38,6 +38,37 @@ def _resolve_inpaint_method(name: str | None) -> str:
     return AUTO
 
 
+def _is_region_healed(candidate, source: np.ndarray, working_snap: np.ndarray, healed_snap: np.ndarray | None) -> bool:
+    """Return True when a detected region overlaps manually healed pixels or cleared free text."""
+    rect, bubble_id, _ = candidate
+    H, W = source.shape[:2]
+    rx, ry, rw, rh = [int(v) for v in rect]
+    x0, y0 = max(0, rx), max(0, ry)
+    x1, y1 = min(W, rx + rw), min(H, ry + rh)
+    if x1 <= x0 or y1 <= y0:
+        return False
+    area = float((x1 - x0) * (y1 - y0))
+    src_patch = source[y0:y1, x0:x1]
+    src_gray = cv2.cvtColor(src_patch, cv2.COLOR_BGR2GRAY) if src_patch.ndim == 3 else src_patch
+    src_ink = src_gray < 140
+    ink_total = int(np.count_nonzero(src_ink))
+
+    if healed_snap is not None and healed_snap.shape[:2] == (H, W):
+        h_patch = healed_snap[y0:y1, x0:x1] > 0
+        if (np.count_nonzero(h_patch) / area) >= 0.15:
+            return True
+        if ink_total > 0 and (np.count_nonzero(h_patch & src_ink) / float(ink_total)) >= 0.25:
+            return True
+
+    if bubble_id is None and ink_total >= 20 and working_snap.shape[:2] == (H, W):
+        wrk_patch = working_snap[y0:y1, x0:x1]
+        wrk_gray = cv2.cvtColor(wrk_patch, cv2.COLOR_BGR2GRAY) if wrk_patch.ndim == 3 else wrk_patch
+        wrk_ink = int(np.count_nonzero(wrk_gray < 140))
+        if wrk_ink < 12 and np.any(np.abs(wrk_gray[src_ink].astype(np.int16) - src_gray[src_ink].astype(np.int16)) > 20):
+            return True
+    return False
+
+
 def bubble_text_rect(bubble):
     x,y,w,h=bubble.rect
     regions=[r for r in bubble.text_regions if r[2]>0 and r[3]>0 and r[0]>=x and r[1]>=y and r[0]+r[2]<=x+w and r[1]+r[3]<=y+h]
@@ -83,13 +114,18 @@ def register(namespace):
                     store.job.update(stage='detect',currentPageId=page_id,editingAllowed=False,message=f'{action_label}…',progress=base_progress + page_slice * 0.1)
                     if text_only:
                         source, bubbles = doc.source, tuple(doc.bubbles)
+                        working_snap = doc.working.copy()
+                        healed_snap = doc.healed_mask.copy() if doc.healed_mask is not None else None
                 if text_only:
                     try:
                         with store.lock:
                             check(job, page_id)
                             if store.job and store.job['id'] == job:
                                 store.job.update(message=f'{action_label}…', progress=base_progress + page_slice * 0.15)
-                        candidates = list(locate_text(source, bubbles, include_free_text=getattr(payload, 'include_free_text', True)))
+                        candidates = [
+                            cand for cand in locate_text(source, bubbles, include_free_text=getattr(payload, 'include_free_text', True))
+                            if not _is_region_healed(cand, source, working_snap, healed_snap)
+                        ]
                         captured_text_scan_undo = False
                         with store.lock:
                             check(job, page_id)

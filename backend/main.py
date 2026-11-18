@@ -32,6 +32,7 @@ from mangaclean.core.dialogue import Dialogue, manga_lettering
 from mangaclean.core.composition import page_composition
 from mangaclean.core.ocr_result import update_source_region
 from mangaclean.core.text_cleaning import AUTO, TELEA, WHITE, NS, restore_text, selection_mask, CleanResult, synthesize_texture_block
+from mangaclean.core.manga_inpaint import restore_manga_roi
 from mangaclean.services.bubble_geometry import reframe_bubble
 from mangaclean.services.manga_order import (
     _align_dialogues_order,
@@ -110,6 +111,7 @@ class Document:
     revision: int = 0
     composition: dict = field(default_factory=dict)
     text_clean_mask: np.ndarray | None = None
+    healed_mask: np.ndarray | None = None
 
     def snapshot(self) -> dict:
         return dict(source=self.source, clean=self.working if self.revision or self.project_name else None,
@@ -135,7 +137,7 @@ class Store:
 
     def frame(self, keys=None) -> dict:
         doc = self.require()
-        return {key: deepcopy(getattr(doc, key)) for key in (keys if keys is not None else ('working', 'mask', 'manual_mask', 'bubbles',
+        return {key: deepcopy(getattr(doc, key)) for key in (keys if keys is not None else ('working', 'mask', 'manual_mask', 'healed_mask', 'bubbles',
                 'region_graph', 'dialogues', 'detection_runs', 'active_text_id', 'composition'))}
 
     def restore(self, frame: dict) -> None:
@@ -585,6 +587,19 @@ def delete_manual_bubble(identifier: str, payload: ActivePageRequest, request: R
         doc.revision += 1; doc.dirty = True; store.preview = None
         return public_state()
 
+def _restore_source_rect(doc: Document, x0: int, y0: int, x1: int, y1: int) -> None:
+    if x1 <= x0 or y1 <= y0:
+        return
+    src_patch = doc.source[y0:y1, x0:x1]
+    if doc.healed_mask is not None and doc.healed_mask.shape[:2] == doc.working.shape[:2]:
+        keep = doc.healed_mask[y0:y1, x0:x1] > 0
+        if np.any(keep):
+            dst = doc.working[y0:y1, x0:x1]
+            dst[~keep] = src_patch[~keep]
+            return
+    doc.working[y0:y1, x0:x1] = src_patch.copy()
+
+
 @app.post('/v1/bubbles/{identifier}/delete')
 def delete_bubble(identifier: str, payload: ActivePageRequest, request: Request):
     require_auth(request.headers.get('authorization'))
@@ -608,13 +623,10 @@ def delete_bubble(identifier: str, payload: ActivePageRequest, request: Request)
         doc.region_graph = graph
         doc.dialogues = dialogues
 
-        # Restore original source artwork in this bubble rect
+        # Restore original source artwork in this bubble rect (preserving healed pixels)
         bx, by, bw, bh = bubble.rect
         H, W = doc.working.shape[:2]
-        bx0, by0 = max(0, bx), max(0, by)
-        bx1, by1 = min(W, bx + bw), min(H, by + bh)
-        if bx1 > bx0 and by1 > by0:
-            doc.working[by0:by1, bx0:bx1] = doc.source[by0:by1, bx0:bx1].copy()
+        _restore_source_rect(doc, max(0, bx), max(0, by), min(W, bx + bw), min(H, by + bh))
 
         doc.revision += 1
         doc.dirty = True
@@ -744,6 +756,7 @@ def _resize_document_in_place(doc: Document, target_w: int, target_h: int) -> bo
     doc.mask = _resize_mask_binary(doc.mask, target_w, target_h)
     doc.manual_mask = _resize_mask_binary(doc.manual_mask, target_w, target_h)
     doc.text_clean_mask = _resize_mask_binary(doc.text_clean_mask, target_w, target_h)
+    doc.healed_mask = _resize_mask_binary(doc.healed_mask, target_w, target_h)
 
     scaled_bubbles = []
     for bubble in doc.bubbles:
@@ -1082,6 +1095,20 @@ def _roi_bounds(mask: np.ndarray, padding: int) -> tuple[int, int, int, int]:
     return x0, y0, x1, y1
 
 
+def _healing_context_bounds(mask: np.ndarray, min_pad: int, target_window: int = 512) -> tuple[int, int, int, int]:
+    ys, xs = np.where(mask > 0)
+    h, w = mask.shape[:2]
+    mx0, mx1 = int(xs.min()), int(xs.max()) + 1
+    my0, my1 = int(ys.min()), int(ys.max()) + 1
+    win_w = min(w, max(target_window, (mx1 - mx0) + min_pad * 2))
+    win_h = min(h, max(target_window, (my1 - my0) + min_pad * 2))
+    cx = (mx0 + mx1) // 2
+    cy = (my0 + my1) // 2
+    rx0 = max(0, min(w - win_w, cx - win_w // 2))
+    ry0 = max(0, min(h - win_h, cy - win_h // 2))
+    return rx0, ry0, rx0 + win_w, ry0 + win_h
+
+
 class MaskEditRequest(BaseModel):
     previewId: str
     mode: str
@@ -1309,18 +1336,26 @@ def healing_direct(payload: DirectHealingRequest, request: Request):
         return {"state": public_state(), "changedPixels": int(np.count_nonzero(stroke))}
 
 
+class HealingStrokeItem(BaseModel):
+    points: list[tuple[int, int]] = Field(min_length=1, max_length=2000)
+    radius: int = Field(default=20, ge=1, le=120)
+    mode: Literal['add', 'erase'] = 'add'
+
+
 class RoiHealRequest(ActivePageRequest):
     rect: tuple[StrictInt, StrictInt, StrictInt, StrictInt] | None = None
     points: list[tuple[int, int]] | None = None
+    strokes: list[HealingStrokeItem] | None = None
     radius: int = Field(default=12, ge=1, le=120)
     dilation: int = Field(default=2, ge=0, le=24)
     contextPadding: int = Field(default=64, ge=16, le=128)
     method: str = AUTO
+    engine: Literal['auto', 'local', 'ai', 'opencv'] = 'auto'
 
 
 @app.post("/v1/healing/roi")
 def healing_roi(payload: RoiHealRequest, request: Request):
-    """Smart bounding-box ROI crop healing on stroke release or rectangle draw."""
+    """Smart bounding-box ROI crop healing on stroke release, multi-stroke batch, or rectangle draw."""
     require_auth(request.headers.get("authorization"))
     if payload.method not in {AUTO, TELEA, WHITE, NS}:
         raise HTTPException(400, "Metode cleaning tidak valid.")
@@ -1332,7 +1367,18 @@ def healing_roi(payload: RoiHealRequest, request: Request):
         if doc.composition.get("artwork_locked"):
             raise HTTPException(409, "Unlock the working artwork to heal it.")
         height, width = doc.source.shape[:2]
-        if payload.points:
+        erase_mask = None
+        if payload.strokes:
+            mask = np.zeros((height, width), np.uint8)
+            erase_mask = np.zeros((height, width), np.uint8)
+            for st in payload.strokes:
+                stroke_mask = _rasterize_stroke(height, width, st.points, st.radius)
+                if st.mode == 'erase':
+                    mask[stroke_mask > 0] = 0
+                    erase_mask |= stroke_mask
+                else:
+                    mask |= stroke_mask
+        elif payload.points:
             mask = _rasterize_stroke(height, width, payload.points, payload.radius)
         elif payload.rect:
             x, y, rw, rh = payload.rect
@@ -1345,19 +1391,31 @@ def healing_roi(payload: RoiHealRequest, request: Request):
         if payload.dilation > 0:
             k = payload.dilation * 2 + 1
             mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        if (payload.strokes or payload.points) and np.any(mask):
+            work_gray = cv2.cvtColor(doc.working, cv2.COLOR_BGR2GRAY) if doc.working.ndim == 3 else doc.working
+            outer_ring = (cv2.dilate(mask, np.ones((9, 9), np.uint8)) > 0) & (mask == 0)
+            if np.any((work_gray < 100) & (mask > 0)) and np.any(outer_ring) and float(np.median(work_gray[outer_ring])) >= 180.0:
+                snapped = outer_ring & (work_gray < 100)
+                if np.any(snapped):
+                    mask = cv2.bitwise_or(mask, cv2.dilate(snapped.astype(np.uint8) * 255, np.ones((3, 3), np.uint8)))
+        if erase_mask is not None:
+            mask[erase_mask > 0] = 0
         if not np.any(mask):
             raise HTTPException(422, "Empty healing mask.")
         rx0, ry0, rx1, ry1 = _roi_bounds(mask, payload.contextPadding)
         roi_img = doc.working[ry0:ry1, rx0:rx1].copy()
         roi_mask = mask[ry0:ry1, rx0:rx1]
         try:
-            res = restore_text(roi_img, roi_mask, method=payload.method, radius=2.0)
+            res = restore_manga_roi(roi_img, roi_mask, engine=payload.engine, method=payload.method, radius=2.5)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         if res.changed_pixels == 0:
             raise HTTPException(422, "Tidak ada piksel berubah.")
-        store.capture(('working',))
+        store.capture(('working', 'healed_mask'))
         doc.working[ry0:ry1, rx0:rx1] = res.image
+        if doc.healed_mask is None:
+            doc.healed_mask = np.zeros((height, width), np.uint8)
+        doc.healed_mask[ry0:ry1, rx0:rx1][roi_mask > 0] = 255
         doc.revision += 1
         doc.dirty = True
         store.preview = None
@@ -1365,6 +1423,7 @@ def healing_roi(payload: RoiHealRequest, request: Request):
             "state": public_state(),
             "result": {
                 "method": res.method,
+                "reason": res.decision_reason,
                 "changedPixels": res.changed_pixels,
                 "roi": [rx0, ry0, rx1 - rx0, ry1 - ry0],
             },
@@ -1486,13 +1545,13 @@ def delete_text_region(identifier: str, request: Request):
         graph.remove(identifier)
         doc.region_graph = graph
 
-        # Restore original artwork in this text region from doc.source
+        # Restore original artwork in this text region from doc.source (preserving healed pixels)
         x, y, w, h = target.rect
         H, W = doc.working.shape[:2]
         x0, y0 = max(0, x), max(0, y)
         x1, y1 = min(W, x + w), min(H, y + h)
         if x1 > x0 and y1 > y0:
-            doc.working[y0:y1, x0:x1] = doc.source[y0:y1, x0:x1].copy()
+            _restore_source_rect(doc, x0, y0, x1, y1)
             store.preview = None
 
         doc.revision += 1

@@ -120,6 +120,7 @@ function Ruler({ axis, length, scale, offset, limit, controller }: { axis: 'x' |
 }
 
 export type CanvasTool = 'select' | 'pan' | 'manual' | 'text' | 'mask-add' | 'mask-erase' | 'heal-brush' | 'heal-pure' | 'heal-restore';
+export type HealingStroke = { points: Point[]; radius: number; mode: 'add' | 'erase' };
 
 type LayerOpacity = {
   typeset: number;
@@ -133,6 +134,7 @@ type PaneProps = {
   title: string; source: 'original' | 'editing'; image: HTMLImageElement | null; comparison: HTMLImageElement | null; mask: HTMLImageElement | null; containers: HTMLImageElement | null;
   width: number; height: number; scale: number; controller: ViewportController; bubbles: Bubble[]; textRegions: TextRegion[]; selected: Set<string>; selectedTextId: string | null;
   tool: CanvasTool; brushRadius: number; showRulers: boolean; showBoxes: boolean; showMask: boolean; maskOnly?: boolean; onion: boolean;
+  healingStrokes?: HealingStroke[]; healBrushMode?: 'add' | 'erase';
   layerOpacity?: LayerOpacity; eyedropperActive?: boolean; pureColor?: [number, number, number];
   detectionMode: DetectionMode; interaction: RegionInteraction; editable: boolean; showRegions: boolean; showSelection: boolean;
   bubbleStatuses?: Record<string, 'raw' | 'draft' | 'done' | 'error' | 'excluded'>;
@@ -289,27 +291,55 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
               </>
             )}
             
+            {!props.maskOnly && props.healingStrokes && props.healingStrokes.length > 0 && (
+              <Group opacity={0.54}>
+                {props.healingStrokes.map((st, idx) =>
+                  st.points.length <= 1 && st.points[0] ? (
+                    <Circle
+                      key={idx}
+                      x={st.points[0].x}
+                      y={st.points[0].y}
+                      radius={st.radius}
+                      fill={st.mode === 'erase' ? '#000000' : '#A855F7'}
+                      globalCompositeOperation={st.mode === 'erase' ? 'destination-out' : 'source-over'}
+                    />
+                  ) : (
+                    <Line
+                      key={idx}
+                      points={st.points.flatMap(point => [point.x, point.y])}
+                      stroke={st.mode === 'erase' ? '#000000' : '#A855F7'}
+                      strokeWidth={st.radius * 2}
+                      lineCap="round"
+                      lineJoin="round"
+                      globalCompositeOperation={st.mode === 'erase' ? 'destination-out' : 'source-over'}
+                    />
+                  )
+                )}
+              </Group>
+            )}
             {brushDraft.length > 0 && (
               <Line
                 points={brushDraft.flatMap(point => [point.x, point.y])}
                 stroke={
                   props.tool === 'mask-erase'
                     ? '#e89a90'
-                    : props.tool === 'heal-restore'
-                      ? '#34d399'
-                      : props.tool === 'heal-pure' && props.pureColor
-                        ? `rgb(${props.pureColor[0]},${props.pureColor[1]},${props.pureColor[2]})`
-                        : '#ef4444'
+                    : props.tool === 'heal-brush'
+                      ? (props.healBrushMode === 'erase' ? '#F43F5E' : '#A855F7')
+                      : props.tool === 'heal-restore'
+                        ? '#34d399'
+                        : props.tool === 'heal-pure' && props.pureColor
+                          ? `rgb(${props.pureColor[0]},${props.pureColor[1]},${props.pureColor[2]})`
+                          : '#ef4444'
                 }
                 strokeWidth={props.brushRadius * 2}
                 lineCap="round"
                 lineJoin="round"
-                opacity={props.tool === 'heal-pure' ? 0.95 : 0.65}
+                opacity={props.tool === 'heal-pure' ? 0.95 : 0.58}
               />
             )}
             {!props.maskOnly && props.showMask && props.mask && <CanvasImage image={props.mask} width={props.width} height={props.height} opacity={(props.layerOpacity?.mask ?? 100) / 100} />}
           </Layer>
-          {brushEnabled && <Layer listening={false}><Circle ref={brushCursor} visible={false} radius={props.brushRadius} stroke={props.tool === 'heal-restore' ? '#34d399' : props.tool === 'heal-pure' ? '#38bdf8' : '#E63946'} strokeWidth={2 / scale} /></Layer>}
+          {brushEnabled && <Layer listening={false}><Circle ref={brushCursor} visible={false} radius={props.brushRadius} fill={props.tool === 'heal-brush' ? (props.healBrushMode === 'erase' ? 'rgba(244,63,94,0.22)' : 'rgba(168,85,247,0.3)') : undefined} stroke={props.tool === 'heal-brush' ? (props.healBrushMode === 'erase' ? '#F43F5E' : '#A855F7') : props.tool === 'heal-restore' ? '#34d399' : props.tool === 'heal-pure' ? '#38bdf8' : '#E63946'} strokeWidth={2 / scale} /></Layer>}
           {draft && <Layer listening={false}><Rect x={draft[0]} y={draft[1]} width={draft[2]} height={draft[3]} stroke="#B52837" strokeWidth={2 / scale} dash={[7 / scale, 4 / scale]} fill="rgba(230,57,70,.12)" /></Layer>}
         </Stage>
         {!props.maskOnly && !textMode && (props.showBoxes || props.selected.size > 0 || qol?.reorderMode) && !maskMode && (props.source==='original' || view.mode!=='dual' || layer==='bubble' || qol?.reorderMode) && <TextRegionOverlay showHighlight={props.showSelection} selectionOnly={Boolean(qol?.reorderMode) || props.source==='original'} candidate regions={props.bubbles.filter(b=>(props.showBoxes && (props.source==='original' || view.mode!=='dual' || qol?.reorderMode)) || props.selected.has(b.id)).map(b => ({ id:b.id, rect:b.rect as RegionRect, text:'', number:props.bubbles.indexOf(b)+1, status: props.bubbleStatuses?.[b.id] ?? (b.excluded ? 'excluded' : 'raw'), overflow: Boolean(qol?.overflowIds?.has(b.id)) }))} reviewIds={new Set(props.bubbles.filter(b => b.confidence != null && b.confidence < .25).map(b => b.id))} selected={[...props.selected][0] ?? null} selectedIds={props.selected} reorderMode={Boolean(qol?.reorderMode)} reorderOrder={qol?.reorderOrder} onReorderClick={qol?.onReorderClick} scale={scale} offset={offset} width={size.width} height={size.height} imageWidth={props.width} imageHeight={props.height} enabled={props.editable && props.tool === 'select'} showSelection={props.showSelection && layer==='bubble'} controller={props.interaction} onSelect={id => props.onBubble(id,false)} onMultiSelect={props.onBubble} onEdit={() => {}} onCommit={props.onCommitBubble} onGesture={props.onGesture} onPointer={point => props.controller.updatePointer({point,source:props.source})} onWheel={event => {event.preventDefault();const bounds=host.current?.getBoundingClientRect();if(bounds) props.controller.update(zoomAt(view,event.deltaY<0?1.11:.9,{x:event.clientX-bounds.left,y:event.clientY-bounds.top},size,props,scale));}} />}
@@ -338,6 +368,7 @@ export function CanvasWorkspace(props: {
   activeLayer: PaneProps['activeLayer']; controller: ViewportController; original: HTMLImageElement | null; working: HTMLImageElement | null; containers: HTMLImageElement | null; mask: HTMLImageElement | null;
   width: number; height: number; name: string; bubbles: Bubble[]; textRegions: TextRegion[]; selected: Set<string>; selectedTextId: string | null; tool: PaneProps['tool']; brushRadius: number; showRulers: boolean; showBoxes: boolean; showMask: boolean; showOriginal: boolean; showWorking: boolean;
   pcdStage?: PcdStage; onPcdStage?: (stage: PcdStage) => void;
+  healingStrokes?: HealingStroke[]; healBrushMode?: 'add' | 'erase';
   layerOpacity?: LayerOpacity; eyedropperActive?: boolean; pureColor?: [number, number, number];
   bubbleStatuses?: Record<string, 'raw' | 'draft' | 'done' | 'error' | 'excluded'>;
   onCommitBubble: PaneProps['onCommitBubble']; onDeselect: () => void; detectionMode: DetectionMode; interaction: RegionInteraction; editable: boolean; showRegions: boolean; showSelection: boolean; onEditText: PaneProps['onEditText']; onCommitRegion: PaneProps['onCommitRegion']; onGesture: PaneProps['onGesture'];
@@ -355,7 +386,7 @@ export function CanvasWorkspace(props: {
   const scale = fitScale(area, props, view.fit, view.zoom);
   useEffect(() => { props.controller.updateMetrics({ ...area, imageWidth: props.width, imageHeight: props.height, scale }); }, [area.width, area.height, props.controller, props.width, props.height, scale]);
   useEffect(() => { const cancel = () => { if (props.controller.getSnapshot().peek) props.controller.update({ peek: false }); }; window.addEventListener('blur', cancel); return () => window.removeEventListener('blur', cancel); }, [props.controller]);
-  const common = { detectionMode: props.detectionMode, activeLayer: props.activeLayer, onCommitBubble: props.onCommitBubble, onDeselect: props.onDeselect, typography: props.typography, interaction: props.interaction, editable: props.editable, showRegions: props.showRegions, showSelection: props.showSelection, onEditText: props.onEditText, onCommitRegion: props.onCommitRegion, onGesture: props.onGesture, controller: props.controller, width: props.width, height: props.height, scale, bubbles: props.bubbles, textRegions: props.textRegions, selected: props.selected, selectedTextId: props.selectedTextId, tool: props.tool, brushRadius: props.brushRadius, showRulers: props.showRulers, showBoxes: props.showBoxes, containers: props.containers, bubbleStatuses: props.bubbleStatuses, layerOpacity: props.layerOpacity, eyedropperActive: props.eyedropperActive, pureColor: props.pureColor, onBrushRadiusChange: props.onBrushRadiusChange, onSampleColor: props.onSampleColor, onBubble: props.onBubble, onText: props.onText, onRect: props.onRect, onEscape: () => document.getElementById('canvas-zoom-out')?.focus() };
+  const common = { detectionMode: props.detectionMode, activeLayer: props.activeLayer, onCommitBubble: props.onCommitBubble, onDeselect: props.onDeselect, typography: props.typography, interaction: props.interaction, editable: props.editable, showRegions: props.showRegions, showSelection: props.showSelection, onEditText: props.onEditText, onCommitRegion: props.onCommitRegion, onGesture: props.onGesture, controller: props.controller, width: props.width, height: props.height, scale, bubbles: props.bubbles, textRegions: props.textRegions, selected: props.selected, selectedTextId: props.selectedTextId, tool: props.tool, brushRadius: props.brushRadius, healingStrokes: props.healingStrokes, healBrushMode: props.healBrushMode, showRulers: props.showRulers, showBoxes: props.showBoxes, containers: props.containers, bubbleStatuses: props.bubbleStatuses, layerOpacity: props.layerOpacity, eyedropperActive: props.eyedropperActive, pureColor: props.pureColor, onBrushRadiusChange: props.onBrushRadiusChange, onSampleColor: props.onSampleColor, onBubble: props.onBubble, onText: props.onText, onRect: props.onRect, onEscape: () => document.getElementById('canvas-zoom-out')?.focus() };
   const rightTitle =
     view.mode === 'onion'
       ? 'ONION-SKIN COMPARISON'
@@ -377,7 +408,7 @@ export function CanvasWorkspace(props: {
   return <>
     {view.mode === 'onion' && <div className="onion-controls"><label>Onion-Skin Comparison<input aria-label="Onion-Skin divider" type="range" min="0" max="100" value={Math.round(view.split * 100)} onChange={event => props.controller.update({ split: Number(event.target.value) / 100 })} /></label><span>Original ← → Editing</span></div>}
     <div className={`dual-canvas viewport-panes mode-${view.mode}`} ref={host} role="region" aria-label={`Page canvas: ${props.name}`}>
-      {view.mode === 'dual' && <CanvasPane {...common} title="ORIGINAL" source="original" image={props.showOriginal ? props.original : null} comparison={null} mask={null} showMask={false} onion={false} />}
+      {view.mode === 'dual' && <CanvasPane {...common} title="ORIGINAL" source="original" image={props.showOriginal ? props.original : null} comparison={null} mask={null} showMask={false} onion={false} onBrush={props.tool.startsWith('heal-') ? props.onBrush : undefined} />}
       <CanvasPane {...common} title={rightTitle} source="editing" image={rightImage} comparison={rightComparison} mask={props.mask} maskOnly={activeStage === 'mask'} showMask={activeStage === 'mask' ? true : props.showMask} typography={rightTypography} onion={view.mode === 'onion'} onBrush={props.onBrush} />
       {qol?.reorderMode && (
         <div className="reorder-hud-banner" role="status" aria-live="polite">

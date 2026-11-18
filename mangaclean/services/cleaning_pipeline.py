@@ -200,8 +200,8 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
     box_mask = np.zeros((rh, rw), dtype=np.uint8)
     bw_box, bh_box = rx1 - rx0, ry1 - ry0
     if min(bw_box, bh_box) >= 16:
-        rad_x = max(2, int(round(bw_box * 0.22)))
-        rad_y = max(2, int(round(bh_box * 0.20)))
+        rad = max(2, min(24, int(round(min(bw_box, bh_box) * 0.22))))
+        rad_x = rad_y = rad
         box_mask[ry0 + rad_y:ry1 - rad_y, rx0:rx1] = 255
         box_mask[ry0:ry1, rx0 + rad_x:rx1 - rad_x] = 255
         for cx_c, cy_c in (

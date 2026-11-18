@@ -1,40 +1,39 @@
-import { forwardRef } from 'react';
+import { forwardRef, type ImgHTMLAttributes } from 'react';
 import type { LucideProps } from 'lucide-react';
 
 /**
  * MangaClean Atelier Brand Icon
- * A manga dialogue bubble combined with an inpainting sparkle.
- * Complies with Lucide 24x24 geometric grid and stroke contract.
+ * Uses the Yuchi rounded-square mascot artwork across headers, empty state, and favicon.
  */
-export const MangaCleanLogo = forwardRef<SVGSVGElement, LucideProps>(({
+export interface MangaCleanLogoProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'width' | 'height'> {
+  size?: number | string;
+}
+
+export const MangaCleanLogo = forwardRef<HTMLImageElement, MangaCleanLogoProps>(({
   size = 24,
-  color = 'currentColor',
-  strokeWidth = 2,
+  alt = 'Yuchi',
   className,
+  style,
   ...props
 }, ref) => (
-  <svg
+  <img
     ref={ref}
-    xmlns="http://www.w3.org/2000/svg"
+    src="/yuchi-icon.png"
+    alt={alt}
     width={size}
     height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke={color}
-    strokeWidth={strokeWidth}
-    strokeLinecap="round"
-    strokeLinejoin="round"
+    draggable={false}
     className={className}
+    style={{
+      width: size,
+      height: size,
+      objectFit: 'contain',
+      display: 'inline-block',
+      flexShrink: 0,
+      ...style,
+    }}
     {...props}
-  >
-    {/* Manga speech bubble envelope */}
-    <path d="M20 11.5a7.5 7.5 0 0 0-7.5-7.5C8.36 4 5 7.36 5 11.5c0 1.68.56 3.23 1.5 4.5L5 19.5l3.8-1.2a7.47 7.47 0 0 0 3.7.9c4.14 0 7.5-3.36 7.5-7.7z" />
-    {/* Center inpaint cleaning sparkle */}
-    <path d="M12.5 8c0 1.7-1.3 3-3 3 1.7 0 3 1.3 3 3 0-1.7 1.3-3 3-3-1.7 0-3-1.3-3-3z" />
-    {/* Top-right accent sparkle */}
-    <path d="M18 2v3" />
-    <path d="M16.5 3.5h3" />
-  </svg>
+  />
 ));
 MangaCleanLogo.displayName = 'MangaCleanLogo';
 

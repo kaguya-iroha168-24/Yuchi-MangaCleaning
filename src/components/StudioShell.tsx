@@ -165,7 +165,7 @@ export function StudioHeader(props: {
             <Home size={15} />
           </button>
         )}
-        <MangaCleanLogo size={18} />
+        <MangaCleanLogo size={22} />
         <strong>Yuchi</strong>
       </div>
 

@@ -29,6 +29,14 @@ from mangaclean.services.project_io import load_project, save_project
 
 
 class GeminiTranslation(unittest.TestCase):
+    def setUp(self):
+        cfg_file = main.CACHE / 'test_translation_config.json'
+        cfg_file.unlink(missing_ok=True)
+        cfg_patch = patch('backend.translation._config_file_path', return_value=cfg_file)
+        cfg_patch.start()
+        self.addCleanup(cfg_patch.stop)
+        self.addCleanup(lambda: cfg_file.unlink(missing_ok=True))
+
     def test_two_columns_generate_two_dialogues_without_changing_bubble_or_art(self):
         client = TestClient(main.app)
         headers = {'Authorization': 'Bearer ' + main.TOKEN}
@@ -364,11 +372,23 @@ class GeminiTranslation(unittest.TestCase):
         reply.read.return_value = json.dumps({'candidates': [{'content': {'parts': [{'text': '[{"id":0,"text":"Apa?"}]'}]}}]}).encode()
         with patch('backend.translation.http.client.HTTPSConnection') as conn:
             conn.return_value.getresponse.return_value = reply
-            adapter = Gemini('gemini-3.5-flash-lite', 'fake-test-key-1234567')
-            self.assertEqual(adapter.translate(['  What?  ']), ['Apa?'])
-            req_body = json.loads(conn.return_value.request.call_args.args[2])
-            self.assertEqual(req_body['generationConfig'].get('thinkingConfig'), {'thinkingBudget': 0})
+            adapter_25 = Gemini('gemini-2.5-flash-lite', 'fake-test-key-1234567')
+            self.assertEqual(adapter_25.translate(['  What?  ']), ['Apa?'])
+            req_body_25 = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertEqual(req_body_25['generationConfig'].get('thinkingConfig'), {'thinkingBudget': 0})
             self.assertNotIn(' ', conn.return_value.request.call_args.args[2].decode()[:30])
+
+            adapter_35 = Gemini('gemini-3.5-flash-lite', 'fake-test-key-1234567')
+            self.assertEqual(adapter_35.translate(['  Why?  ']), ['Apa?'])
+            req_body_35 = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertNotIn('thinkingConfig', req_body_35['generationConfig'])
+
+            bad_400 = Mock(status=400)
+            bad_400.read.return_value = b'{"error":{"code":400,"message":"thinkingBudget unsupported"}}'
+            conn.return_value.getresponse.side_effect = [bad_400, reply]
+            self.assertEqual(adapter_25.translate(['  Retry?  ']), ['Apa?'])
+            retry_body = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertNotIn('thinkingConfig', retry_body['generationConfig'])
 
         client = TestClient(main.app)
         headers = {'Authorization': 'Bearer ' + main.TOKEN}

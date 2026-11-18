@@ -406,24 +406,33 @@ class Gemini(TranslationProvider):
 
     def _post_generate_content(self, body: dict, *, timeout: int = 20) -> bytes:
         clean_model = self._http_model()
-        client = http.client.HTTPSConnection(GOOGLE_HOST, timeout=timeout)
-        try:
-            client.request('POST', f'/v1beta/models/{clean_model}:generateContent',
-                           json.dumps(body, separators=_COMPACT_JSON_SEPARATORS, ensure_ascii=False).encode(),
-                           {'Content-Type': 'application/json', 'x-goog-api-key': self.key})
-            response = client.getresponse()
-            data = response.read(1_000_001)
-            if response.status != 200:
-                raise _gemini_http_error(response.status, data)
-            if len(data) > 1_000_000:
-                raise TranslationError('Gemini returned a response that exceeded the size limit.')
-            return data
-        except TranslationError:
-            raise
-        except (OSError, http.client.HTTPException):
-            raise TranslationError('Could not reach Gemini before the connection timeout.') from None
-        finally:
-            client.close()
+        payload = body
+        for attempt in range(2):
+            client = http.client.HTTPSConnection(GOOGLE_HOST, timeout=timeout)
+            try:
+                client.request('POST', f'/v1beta/models/{clean_model}:generateContent',
+                               json.dumps(payload, separators=_COMPACT_JSON_SEPARATORS, ensure_ascii=False).encode(),
+                               {'Content-Type': 'application/json', 'x-goog-api-key': self.key})
+                response = client.getresponse()
+                data = response.read(1_000_001)
+                if response.status == 400 and attempt == 0:
+                    gen_cfg = payload.get('generationConfig') if isinstance(payload, dict) else None
+                    if isinstance(gen_cfg, dict) and 'thinkingConfig' in gen_cfg:
+                        stripped_cfg = {k: v for k, v in gen_cfg.items() if k != 'thinkingConfig'}
+                        payload = {**payload, 'generationConfig': stripped_cfg}
+                        continue
+                if response.status != 200:
+                    raise _gemini_http_error(response.status, data)
+                if len(data) > 1_000_000:
+                    raise TranslationError('Gemini returned a response that exceeded the size limit.')
+                return data
+            except TranslationError:
+                raise
+            except (OSError, http.client.HTTPException):
+                raise TranslationError('Could not reach Gemini before the connection timeout.') from None
+            finally:
+                client.close()
+        raise TranslationError('Gemini request failed.')
 
     def ping(self) -> None:
         data = self._post_generate_content({
@@ -478,7 +487,7 @@ class Gemini(TranslationProvider):
             'maxOutputTokens': min(8192, max(256, count * (160 if vision else 96))),
         }
         clean_model = self._http_model().lower()
-        if 'flash' in clean_model and '2.0' not in clean_model:
+        if 'flash' in clean_model and 'gemini-2.5-' in clean_model:
             gen_cfg['thinkingConfig'] = {'thinkingBudget': 0}
         body = {
             'systemInstruction': {'parts': [{'text': instruction}]},

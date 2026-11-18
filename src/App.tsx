@@ -4,7 +4,7 @@ import { PageNavigation } from './ui/pageNavigation';
 import { processingPageIds, processingMessage, refreshJobImages, textCleanHint } from './ui/processing';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@radix-ui/react-tooltip';
-import { ArrowRightLeft, CircleHelp, Combine, Eye, FolderOpen, Layers3, Link2, Link2Off, ListOrdered, Paintbrush, Plus, RotateCcw, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, CircleHelp, Combine, Eraser, Eye, FolderOpen, Layers3, Link2, Link2Off, ListOrdered, Paintbrush, Plus, RotateCcw, Sparkles, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
 import { MangaCleanLogo } from './components/MangaCleanIcons';
 import { Api, ApiError, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
 import { ChapterNavigator } from './components/ChapterNavigator';
@@ -15,7 +15,7 @@ import { ContextToolbar, DockResizeHandle, FeatureBadge, InspectorDock, PageNavi
 import { PreferencesDialog, QuickExportDialog, type TranslationSettings } from './components/PreferencesDialog';
 import { type HealingToolMode } from './components/HealingPanel';
 import { blocksStudioShortcuts, resolveStudioShortcut } from './ui/shortcuts';
-import { CanvasWorkspace, ViewportModeControls, type CanvasTool, type PcdStage } from './components/CanvasWorkspace';
+import { CanvasWorkspace, ViewportModeControls, type CanvasTool, type HealingStroke, type PcdStage } from './components/CanvasWorkspace';
 import { SourceTextDialog, sessionForRegion, type TextEditSession } from './components/SourceTextDialog';
 import { RegionInteraction, type RegionRect } from './ui/regionEditing';
 import { computeAutoFitFontSize, evaluateDialogueOverflow } from './ui/mangaUtils';
@@ -136,7 +136,10 @@ export default function App() {
   const bindingProjectIdRef = useRef<string | null>(null);
   const originalUrl = pageFrame?.originalUrl ?? null;
 
-  const [brushRadius, setBrushRadius] = useState(15);
+  const [brushRadius, setBrushRadius] = useState(20);
+  const [healingStrokes, setHealingStrokes] = useState<HealingStroke[]>([]);
+  const [healBrushMode, setHealBrushMode] = useState<'add' | 'erase'>('add');
+  const [healEngineMode, setHealEngineMode] = useState<'auto' | 'local' | 'ai'>('auto');
   const [maskUrl, setMaskUrl] = useState<string | null>(null);
   const [pcdStage, setPcdStage] = useState<PcdStage>('final');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -336,6 +339,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem('yuchi-tauri-detection-mode', detectionMode); }, [detectionMode]);
   useEffect(() => { localStorage.setItem('yuchi-tauri-include-free-text', String(includeFreeText)); }, [includeFreeText]);
   useEffect(() => {
+    setHealingStrokes([]);
     if (document) {
       setResizeWidth(String(document.width));
       setResizeHeight(String(document.height));
@@ -740,18 +744,8 @@ export default function App() {
         });
         return;
       }
-      void action(async () => {
-        await flushEdits();
-        await api.post('/v1/healing/roi', {
-          pageId: document.pageId,
-          points: clamped,
-          radius: brushRadius,
-          dilation: healingDilation,
-          contextPadding: healingContextPadding,
-          method,
-        });
-        await refresh(api, true);
-      }, 'Spot Clean Inpainting…');
+      const strokePoints = clamped.map(([x, y]) => ({ x, y }));
+      setHealingStrokes(prev => [...prev, { points: strokePoints, radius: brushRadius, mode: healBrushMode }]);
       return;
     }
     if (!preview) return;
@@ -1481,11 +1475,64 @@ export default function App() {
     </div>
   ) : null;
 
+  const applyHealingRemove = () => {
+    if (!api || !document || busy || running) return;
+    if (!healingStrokes.some(s => s.mode === 'add')) {
+      if (canCleanSelected) clean();
+      return;
+    }
+    const progressLabel =
+      healEngineMode === 'local'
+        ? 'Local LaMa Inpainting…'
+        : healEngineMode === 'ai'
+          ? 'Gemini AI Lineart Inpainting…'
+          : 'Smart Inpainting (Local LaMa / AI)…';
+    void action(async () => {
+      await flushEdits();
+      const healed = await api.post<{ state: State; result: { method: string; reason?: string; changedPixels: number } }>('/v1/healing/roi', {
+        pageId: document.pageId,
+        strokes: healingStrokes.map(s => ({
+          points: s.points.map(p => [Math.round(p.x), Math.round(p.y)]),
+          radius: s.radius,
+          mode: s.mode,
+        })),
+        radius: brushRadius,
+        dilation: healingDilation,
+        contextPadding: healingContextPadding,
+        method,
+        engine: healEngineMode,
+      });
+      setHealingStrokes([]);
+      await refresh(api, true);
+      setSaveNotice(healed.result?.reason || `Removed via ${healed.result?.method || 'Local LaMa ONNX'}.`);
+    }, progressLabel);
+  };
+
   const spotBrushControlsNode = (
     <div className="spot-brush-section flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">Spot Clean &amp; Re-Clean</span>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">
+          {healEngineMode === 'local' ? 'Spot Clean & Local LaMa' : healEngineMode === 'ai' ? 'Spot Clean & AI Remove' : 'Spot Clean & Smart Remove'}
+        </span>
         <span className="text-[10px] text-[#6B7280] tabular-nums">{brushRadius} px</span>
+      </div>
+      <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#0E1015] border border-[#222633]" role="group" aria-label="Inpaint Engine">
+        {([
+          { id: 'auto', label: 'Auto' },
+          { id: 'local', label: 'Local' },
+          { id: 'ai', label: 'AI Art' },
+        ] as const).map(opt => (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={healEngineMode === opt.id}
+            onClick={() => setHealEngineMode(opt.id)}
+            title={opt.id === 'local' ? 'Local Manga Structure, Screentone & LaMa ONNX' : opt.id === 'ai' ? 'Gemini AI Lineart Reconstruction' : 'Auto: Local Screentone + AI Lineart on complex areas'}
+            className={`text-[10px] font-semibold py-1 rounded transition-colors ${healEngineMode === opt.id ? 'bg-[#E11D48] text-white' : 'text-[#8A909E] hover:text-[#F3F4F6]'}`}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
       <div className="control-pair">
         <button
@@ -1495,9 +1542,10 @@ export default function App() {
           disabled={!api || !document || busy || running}
           onClick={() => {
             setHealingMode('ai-brush');
+            setHealBrushMode('add');
             activateTool(tool === 'heal-brush' ? 'select' : 'heal-brush');
           }}
-          title="Paint over stray text or artifacts to inpaint cleanly (Shortcut: B)"
+          title="Paint purple mask over SFX or artifacts, then click Remove (Shortcut: B)"
         >
           <Paintbrush size={12} /> Spot Brush (B)
         </button>
@@ -1511,19 +1559,78 @@ export default function App() {
           <RotateCcw size={12} /> Re-Clean
         </button>
       </div>
+      <div className="flex items-center justify-between gap-1">
+        {[10, 20, 40, 60, 100].map(sz => (
+          <button
+            key={sz}
+            type="button"
+            disabled={!api || !document || busy || running}
+            onClick={() => {
+              setBrushRadius(sz);
+              if (tool !== 'heal-brush') activateTool('heal-brush');
+            }}
+            className={`flex-1 py-1 text-[10px] font-semibold rounded border transition-colors tabular-nums ${brushRadius === sz ? 'bg-[#E11D48] border-[#E11D48] text-white' : 'bg-[#14171F] border-[#262B38] text-[#8A909E] hover:text-[#F3F4F6]'}`}
+          >
+            {sz}
+          </button>
+        ))}
+      </div>
       <label className="flex flex-col gap-1 text-[11px] text-[#8A909E] m-0">
         <span>Brush Size: <strong className="text-[#D0D5DD] font-semibold tabular-nums">{brushRadius}px</strong></span>
         <input
           type="range"
           aria-label="Spot brush size"
           min={4}
-          max={80}
+          max={100}
           value={brushRadius}
           disabled={!api || !document || busy || running}
           onChange={event => setBrushRadius(Number(event.target.value))}
           className="w-full accent-[#E11D48] cursor-pointer"
         />
       </label>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          title="Paint purple SFX mask"
+          aria-label="Purple mask brush"
+          aria-pressed={tool === 'heal-brush' && healBrushMode === 'add'}
+          disabled={!api || !document || busy || running}
+          onClick={() => { setHealBrushMode('add'); activateTool('heal-brush'); }}
+          className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border ${tool === 'heal-brush' && healBrushMode === 'add' ? 'bg-[#A855F7]/25 border-[#A855F7] text-[#E9D5FF]' : 'bg-[#14171F] border-[#262B38] text-[#8A909E]'}`}
+        >
+          <Paintbrush size={13} />
+        </button>
+        <button
+          type="button"
+          title="Erase purple mask"
+          aria-label="Erase healing mask"
+          aria-pressed={tool === 'heal-brush' && healBrushMode === 'erase'}
+          disabled={!api || !document || busy || running}
+          onClick={() => { setHealBrushMode('erase'); activateTool('heal-brush'); }}
+          className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border ${tool === 'heal-brush' && healBrushMode === 'erase' ? 'bg-[#F43F5E]/20 border-[#F43F5E] text-[#FDA4AF]' : 'bg-[#14171F] border-[#262B38] text-[#8A909E]'}`}
+        >
+          <Eraser size={13} />
+        </button>
+        <button
+          type="button"
+          title="Clear purple mask strokes"
+          aria-label="Clear purple mask strokes"
+          disabled={!healingStrokes.length || busy || running}
+          onClick={() => setHealingStrokes([])}
+          className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border bg-[#14171F] border-[#262B38] text-[#8A909E] hover:text-[#F3F4F6] disabled:opacity-40"
+        >
+          <X size={13} />
+        </button>
+        <button
+          type="button"
+          disabled={!api || !document || busy || running || !healingStrokes.some(s => s.mode === 'add')}
+          onClick={applyHealingRemove}
+          className="flex-1 h-8 inline-flex items-center justify-center gap-1.5 rounded bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-40 text-white text-[11px] font-semibold transition-colors"
+          title={healEngineMode === 'local' ? 'Remove masked SFX using Local LaMa ONNX' : healEngineMode === 'ai' ? 'Remove masked SFX using Gemini AI Lineart Reconstruction' : 'Remove masked SFX using Smart Auto (Local LaMa ONNX / Gemini AI)'}
+        >
+          <Sparkles size={12} /> Remove
+        </button>
+      </div>
       {preview && (
         <div className="flex flex-col gap-1 pt-1 border-t border-[#222633]">
           <p className="text-[11px] text-[#8A909E] m-0">Inspect the mask before confirming cleaning.</p>
@@ -1686,7 +1793,7 @@ export default function App() {
       <div className="canvas-column">
         {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
         {error && <div className="error-banner" role="alert"><CircleHelp size={17} /><div><span>{error}</span>{exportIssues && <><p>Halaman {exportIssues.pageNumber}: {exportIssues.pageName}. Proyek tetap dapat disimpan.</p><ul style={{ maxHeight: 160, overflowY: 'auto' }}>{exportIssues.issues.map(issue => <li key={issue.dialogueId}><strong>{issue.dialogueLabel}</strong> · {issue.candidateNumber ? `Candidate ${String(issue.candidateNumber).padStart(2, '0')}` : 'Tanpa kandidat terhubung'}<br />{issue.reason}<br />Requested: {issue.requestedFamily} / {issue.requestedWeight} / {issue.requestedSize}px · Actual: {issue.resolvedFamily ?? 'tidak tersedia'} / {issue.resolvedWeight ?? '—'} / {issue.resolvedSize ?? '—'}px<br /><small>Dialogue ID: {issue.dialogueId} · Bubble ID: {issue.bubbleId ?? '—'}</small><br /><button disabled={busy || running || document?.pageId !== exportIssues.pageId || !document?.dialogues.some(text => text.id === issue.dialogueId)} onClick={() => { const text = document?.dialogues.find(text => text.id === issue.dialogueId); if (!text || document?.pageId !== exportIssues.pageId) return; selectDialogue(text.id); setShowTypography(true); setShowSelection(true); viewport.update({ pan: { x: text.x + text.width / 2 - document.width / 2, y: text.y + text.height / 2 - document.height / 2 } }); }}>Pilih dan perbaiki Dialogue</button></li>)}</ul></>}</div>{!api && !exportIssues && <button disabled={busy} onClick={reconnect}>Reconnect</button>}<button aria-label="Dismiss error" onClick={() => { setError(''); setExportIssues(null); }}><X size={16} /></button></div>}
-        {document ? <QolCanvasContext.Provider value={qolContextValue}><CanvasWorkspace bubbleStatuses={bubbleStatuses} detectionMode={detectionMode} showRulers={showRulers} activeLayer={cachedPreview ? null : activeLayer} pcdStage={pcdStage} onPcdStage={stage => { setPcdStage(stage); if (stage !== 'mask' && !preview) setShowMask(false); }} typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }} interaction={interaction} editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor} showRegions={showRegions} showSelection={!cachedPreview && showSelection} onEditText={editTextRegion} onDeselect={() => { setActiveLayer(null);setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }} onCommitBubble={commitBubbleRect} onCommitRegion={commitRegionRect} onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }} controller={viewport} original={cachedPreview?.original ?? original} working={cachedPreview?.working ?? working} containers={containers} mask={cachedPreview ? null : mask} width={cachedPreview ? pendingPage!.width : document.width} height={cachedPreview ? pendingPage!.height : document.height} name={cachedPreview ? pendingPage!.name : document.sourceName} bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble=>!bubble.excluded)} textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions} selected={cachedPreview ? emptySelection : selected} selectedTextId={cachedPreview ? null : activeTextId} tool={pendingPageId ? 'select' : tool} brushRadius={brushRadius} showBoxes={showBoxes} showMask={!cachedPreview && showMask} showOriginal={showOriginal} showWorking={showWorking} layerOpacity={layerOpacity} eyedropperActive={eyedropperActive} pureColor={pureColor} onBrushRadiusChange={setBrushRadius} onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }} onBubble={selectFromScript} onRect={handleRectComplete} onBrush={editMask} onText={selectTextRegion} /></QolCanvasContext.Provider> : <div className="empty-workspace"><div className="empty-content"><div className="empty-icon"><MangaCleanLogo size={32} /></div><h1>Open a page to get started</h1><p>Press Ctrl+O, or choose a chapter folder.</p><div className="empty-actions"><button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button><button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button></div><span className="empty-hint">PNG, JPEG, WEBP, or .mangaclean · Processing stays on this computer</span></div></div>}
+        {document ? <QolCanvasContext.Provider value={qolContextValue}><CanvasWorkspace bubbleStatuses={bubbleStatuses} detectionMode={detectionMode} showRulers={showRulers} activeLayer={cachedPreview ? null : activeLayer} pcdStage={pcdStage} onPcdStage={stage => { setPcdStage(stage); if (stage !== 'mask' && !preview) setShowMask(false); }} healingStrokes={cachedPreview ? undefined : healingStrokes} healBrushMode={healBrushMode} typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }} interaction={interaction} editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor} showRegions={showRegions} showSelection={!cachedPreview && showSelection} onEditText={editTextRegion} onDeselect={() => { setActiveLayer(null);setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }} onCommitBubble={commitBubbleRect} onCommitRegion={commitRegionRect} onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }} controller={viewport} original={cachedPreview?.original ?? original} working={cachedPreview?.working ?? working} containers={containers} mask={cachedPreview ? null : mask} width={cachedPreview ? pendingPage!.width : document.width} height={cachedPreview ? pendingPage!.height : document.height} name={cachedPreview ? pendingPage!.name : document.sourceName} bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble=>!bubble.excluded)} textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions} selected={cachedPreview ? emptySelection : selected} selectedTextId={cachedPreview ? null : activeTextId} tool={pendingPageId ? 'select' : tool} brushRadius={brushRadius} showBoxes={showBoxes} showMask={!cachedPreview && showMask} showOriginal={showOriginal} showWorking={showWorking} layerOpacity={layerOpacity} eyedropperActive={eyedropperActive} pureColor={pureColor} onBrushRadiusChange={setBrushRadius} onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }} onBubble={selectFromScript} onRect={handleRectComplete} onBrush={editMask} onText={selectTextRegion} /></QolCanvasContext.Provider> : <div className="empty-workspace"><div className="empty-content"><div className="empty-icon"><MangaCleanLogo size={48} /></div><h1>Open a page to get started</h1><p>Press Ctrl+O, or choose a chapter folder.</p><div className="empty-actions"><button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button><button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button></div><span className="empty-hint">PNG, JPEG, WEBP, or .mangaclean · Processing stays on this computer</span></div></div>}
       </div>
       {document && !rightCollapsed && <div className="right-dock-container" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}><InspectorDock document={document} selected={selected} onSelect={selectFromScript} tab="Script" onTab={() => {}} onCollapse={() => setRightCollapsed(true)}>
         <section className="selection-properties" aria-label="Selected object properties">
