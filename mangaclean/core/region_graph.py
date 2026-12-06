@@ -12,7 +12,8 @@ MAX_REGIONS = 1000
 
 
 def image_digest(image):
-    return sha256(image.tobytes()).hexdigest()
+    data = memoryview(image) if image.flags['C_CONTIGUOUS'] else image.tobytes()
+    return sha256(data).hexdigest()
 
 
 def valid_id(value):

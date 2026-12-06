@@ -80,23 +80,28 @@ def _background_samples(image, mask, interior):
     x1, y1 = min(image.shape[1], x+w+12), min(image.shape[0], y+h+12)
     crop, local = image[y0:y1, x0:x1], mask[y0:y1, x0:x1]
     vicinity = cv2.dilate(local, np.ones((15, 15), np.uint8))
-    eligible = (vicinity > 0) & (local == 0)
+    base_eligible = (vicinity > 0) & (local == 0)
     if interior is not None:
-        eligible &= interior[y0:y1, x0:x1] > 0
-    # Filter out dark lineart/borders when sampling background
+        base_eligible &= interior[y0:y1, x0:x1] > 0
+    total_vicinity = int(np.count_nonzero(base_eligible))
+    # Filter out dark lineart/borders when sampling light bubble background
     gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-    eligible &= (gray_crop >= 160)
+    eligible = base_eligible & (gray_crop >= 160)
     samples = crop[eligible]
     if len(samples) == 0:
-        return np.array([[255, 255, 255]], dtype=np.uint8), True
+        empty = np.empty((0, crop.shape[2]) if crop.ndim == 3 else (0,), dtype=np.uint8)
+        return empty, False
+    light_fraction = float(len(samples)) / float(max(1, total_vicinity))
     bright = np.min(samples, axis=1) >= 180 if samples.ndim == 2 else samples >= 180
     light = samples[bright]
     med_bright = float(np.median(light)) if len(light) > 0 else 0.0
     spread = float(np.max(np.percentile(light, 95, axis=0) - np.percentile(light, 5, axis=0))) if len(light) >= 5 else 0.0
-    uniform = (len(light) >= 16 and (
-        med_bright >= 210.0 or
-        (np.mean(bright) >= .65 and spread <= 60.0)
-    ))
+    uniform = (
+        len(light) >= 16
+        and light_fraction >= 0.78
+        and spread <= 60.0
+        and (med_bright >= 210.0 or np.mean(bright) >= .65)
+    )
     return light if len(light) > 0 else samples, bool(uniform)
 
 
@@ -113,36 +118,47 @@ def restore_text(image: np.ndarray, mask: np.ndarray, method: str = TELEA,
         if np.any((mask > 0) & (interior == 0)):
             raise ValueError('Text mask extends outside the validated bubble interior.')
     reason = 'Explicit restoration method.'
+    cached_samples = None
     if method in (AUTO, WHITE):
-        samples, uniform = _background_samples(image, mask, interior)
+        cached_samples, uniform = _background_samples(image, mask, interior)
         if method == AUTO:
             method = WHITE if uniform else TELEA
             reason = ('Local background is light and uniform; using clean white paint.'
                       if uniform else 'Local background is non-uniform or dark; using Telea inpainting.')
-        elif not uniform and len(samples) == 0:
+        elif not uniform and len(cached_samples) == 0:
             raise ValueError('The local background is not light. Refine the mask or choose Telea Inpainting.')
+
+    bx, by, bw, bh = cv2.boundingRect(mask)
     if method == WHITE:
-        samples, _ = _background_samples(image, mask, interior)
-        if len(samples) > 10 and np.median(samples) >= 210:
+        samples = cached_samples if cached_samples is not None else _background_samples(image, mask, interior)[0]
+        if len(samples) > 10 and np.median(samples) >= 246:
             background = np.array([255, 255, 255] if image.ndim == 3 else 255, dtype=np.uint8)
         elif len(samples) > 0:
             background = np.median(samples, axis=0).astype(np.uint8)
         else:
             background = np.array([255, 255, 255] if image.ndim == 3 else 255, dtype=np.uint8)
         output = image.copy()
-        output[mask > 0] = background
+        out_roi = output[by:by+bh, bx:bx+bw]
+        out_roi[mask[by:by+bh, bx:bx+bw] > 0] = background
     elif method in (TELEA, NS):
         # Use radius <= 2.0 to eliminate PDE fluid streaks and avoid pulling distant borders
         flag = cv2.INPAINT_NS if method == NS else cv2.INPAINT_TELEA
         output = inpaint(image, mask, min(radius, 2.0), flag=flag)
     else:
         raise ValueError(f'Unsupported restoration method: {method}')
-    difference = cv2.absdiff(output, image)
-    unchanged = cv2.inRange(difference, (0, 0, 0), (0, 0, 0))
-    changed = image.shape[0]*image.shape[1]-cv2.countNonZero(unchanged)
-    outside = cv2.countNonZero(((unchanged == 0) & (mask == 0)).astype(np.uint8))
-    dark_before = int(np.count_nonzero(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)[mask > 0] < 205))
-    dark_after = int(np.count_nonzero(cv2.cvtColor(output, cv2.COLOR_BGR2GRAY)[mask > 0] < 205))
+
+    img_roi = image[by:by+bh, bx:bx+bw]
+    out_roi = output[by:by+bh, bx:bx+bw]
+    roi_mask = mask[by:by+bh, bx:bx+bw]
+    difference = cv2.absdiff(out_roi, img_roi)
+    unchanged = cv2.inRange(difference, (0, 0, 0), (0, 0, 0)) if image.ndim == 3 else (difference == 0).astype(np.uint8) * 255
+    changed = bw * bh - cv2.countNonZero(unchanged)
+    outside = cv2.countNonZero(((unchanged == 0) & (roi_mask == 0)).astype(np.uint8))
+    mask_bool = roi_mask > 0
+    img_gray_roi = cv2.cvtColor(img_roi, cv2.COLOR_BGR2GRAY) if img_roi.ndim == 3 else img_roi
+    out_gray_roi = cv2.cvtColor(out_roi, cv2.COLOR_BGR2GRAY) if out_roi.ndim == 3 else out_roi
+    dark_before = int(np.count_nonzero(img_gray_roi[mask_bool] < 205))
+    dark_after = int(np.count_nonzero(out_gray_roi[mask_bool] < 205))
     return CleanResult(output, pixels, changed, method, reason, outside, dark_before, dark_after)
 
 

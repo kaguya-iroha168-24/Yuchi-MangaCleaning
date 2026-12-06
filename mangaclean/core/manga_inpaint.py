@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import os
 from pathlib import Path
 import threading
 
@@ -17,6 +18,9 @@ from .text_cleaning import AUTO, CleanResult, TELEA, _background_samples, restor
 _LAMA_SESSION_LOCK = threading.Lock()
 _LAMA_SESSION = None
 _LAMA_SESSION_PATH: str | None = None
+_LAMA_OUTPUT_IS_UNIT: bool | None = None
+_LAMA_WARMUP_LOCK = threading.Lock()
+_LAMA_WARMUP_STARTED = False
 
 _GEMINI_IMAGE_MODELS = (
     'gemini-2.5-flash-image',
@@ -31,66 +35,331 @@ _GEMINI_IMAGE_MODELS = (
 
 def _find_lama_onnx_path() -> Path | None:
     root = Path(__file__).resolve().parents[2]
-    candidates = [
+    env_path = os.environ.get('YUCHI_LAMA_MODEL', '').strip()
+    candidates: list[Path] = []
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.extend([
+        root / 'models' / 'lama' / 'lama_manga.onnx',
         root / 'models' / 'lama' / 'lama_fp32.onnx',
         root / 'models' / 'lama' / 'anime-lama.onnx',
         root / 'models' / 'lama.onnx',
-        Path(r'E:\BagassZx\Models\lama_fp32.onnx'),
-        Path(r'E:\BagassZx\Models\anime-lama.onnx'),
-    ]
-    for folder in (root / 'models', Path(r'E:\BagassZx\Models')):
-        if folder.is_dir():
-            for match in folder.glob('*lama*.onnx'):
-                candidates.append(match)
+    ])
+    models_dir = root / 'models'
+    if models_dir.is_dir():
+        candidates.extend(models_dir.glob('*lama*.onnx'))
+        lama_dir = models_dir / 'lama'
+        if lama_dir.is_dir():
+            candidates.extend(lama_dir.glob('*lama*.onnx'))
     for cand in candidates:
         if cand.is_file():
             return cand
+    # Legacy local fallback for development workstations
+    legacy_dir = Path(r'E:\BagassZx\Models')
+    for legacy in (legacy_dir / 'lama_fp32.onnx', legacy_dir / 'anime-lama.onnx'):
+        if legacy.is_file():
+            return legacy
     return None
 
 
-def _try_local_lama_onnx(image: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+def _resolve_lama_input_names(session) -> tuple[str, str]:
+    inputs = session.get_inputs()
+    img_name, msk_name = inputs[0].name, inputs[1].name
+    for inp in inputs:
+        low = inp.name.lower()
+        shape = getattr(inp, 'shape', None) or []
+        if 'mask' in low or (len(shape) == 4 and shape[1] == 1):
+            msk_name = inp.name
+        elif 'image' in low or (len(shape) == 4 and shape[1] == 3):
+            img_name = inp.name
+    return img_name, msk_name
+
+
+def _get_lama_session():
+    global _LAMA_SESSION, _LAMA_SESSION_PATH, _LAMA_OUTPUT_IS_UNIT
+    if _LAMA_SESSION is not None:
+        return _LAMA_SESSION
     model_path = _find_lama_onnx_path()
     if model_path is None:
         return None
-    global _LAMA_SESSION, _LAMA_SESSION_PATH
+    import onnxruntime as ort
+    with _LAMA_SESSION_LOCK:
+        if _LAMA_SESSION is None or _LAMA_SESSION_PATH != str(model_path):
+            avail = set(ort.get_available_providers())
+            session = None
+            # Note: DirectML fails on LaMa's 5D FFC MatMul ops; only use CUDA GPU or CPU.
+            if 'CUDAExecutionProvider' in avail:
+                try:
+                    gpu_opts = ort.SessionOptions()
+                    gpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    session = ort.InferenceSession(
+                        str(model_path),
+                        gpu_opts,
+                        providers=['CUDAExecutionProvider', 'CPUExecutionProvider'],
+                    )
+                except Exception:
+                    session = None
+
+            if session is None:
+                cpu_opts = ort.SessionOptions()
+                cpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+                cpu_opts.intra_op_num_threads = min(8, max(4, (os.cpu_count() or 4) // 2))
+                cpu_opts.inter_op_num_threads = 1
+                cpu_opts.add_session_config_entry('session.intra_op.allow_spinning', '1')
+                session = ort.InferenceSession(str(model_path), cpu_opts, providers=['CPUExecutionProvider'])
+
+            _LAMA_SESSION = session
+            _LAMA_SESSION_PATH = str(model_path)
+            _LAMA_OUTPUT_IS_UNIT = None
+        return _LAMA_SESSION
+
+
+def warmup_local_lama_async() -> bool:
+    """Start non-blocking background initialization of the local LaMa ONNX session."""
+    global _LAMA_WARMUP_STARTED
+    if _LAMA_SESSION is not None or _find_lama_onnx_path() is None:
+        return False
+    with _LAMA_WARMUP_LOCK:
+        if _LAMA_WARMUP_STARTED or _LAMA_SESSION is not None:
+            return False
+        _LAMA_WARMUP_STARTED = True
+
+    def _warm():
+        try:
+            _get_lama_session()
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm, daemon=True, name='lama-warmup').start()
+    return True
+
+
+def _run_lama_patch(
+    session,
+    in0_name: str,
+    in1_name: str,
+    patch_img: np.ndarray,
+    patch_mask: np.ndarray,
+    target: int = 512,
+) -> np.ndarray:
+    """Run a single <= target x target LaMa ONNX pass with per-channel border-median padding."""
+    global _LAMA_OUTPUT_IS_UNIT
+    sh, sw = patch_img.shape[:2]
+    pad_t = (target - sh) // 2
+    pad_b = target - sh - pad_t
+    pad_l = (target - sw) // 2
+    pad_r = target - sw - pad_l
+    if pad_t or pad_b or pad_l or pad_r:
+        if patch_img.ndim == 3:
+            border_px = np.concatenate([
+                patch_img[0, :, :],
+                patch_img[-1, :, :],
+                patch_img[:, 0, :],
+                patch_img[:, -1, :],
+            ], axis=0)
+            fill_bgr = np.round(np.median(border_px, axis=0)).astype(np.uint8) if border_px.size else np.array([255, 255, 255], dtype=np.uint8)
+            img_pad = np.empty((target, target, patch_img.shape[2]), dtype=np.uint8)
+            img_pad[:] = fill_bgr
+            img_pad[pad_t:pad_t + sh, pad_l:pad_l + sw] = patch_img
+        else:
+            border_vals = np.concatenate([
+                patch_img[0, :].reshape(-1),
+                patch_img[-1, :].reshape(-1),
+                patch_img[:, 0].reshape(-1),
+                patch_img[:, -1].reshape(-1),
+            ])
+            fill_val = int(round(float(np.median(border_vals)))) if border_vals.size else 255
+            img_pad = np.pad(patch_img, ((pad_t, pad_b), (pad_l, pad_r)), mode='constant', constant_values=fill_val)
+        msk_pad = np.pad(patch_mask, ((pad_t, pad_b), (pad_l, pad_r)), mode='constant', constant_values=0)
+    else:
+        img_pad = patch_img
+        msk_pad = patch_mask
+
+    bgr_pad = cv2.cvtColor(img_pad, cv2.COLOR_GRAY2BGR) if img_pad.ndim == 2 else img_pad
+    rgb = cv2.cvtColor(bgr_pad, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    img_t = np.transpose(rgb, (2, 0, 1))[None, ...]
+    msk_t = (msk_pad > 0).astype(np.float32)[None, None, ...]
+    img_t = img_t * (1.0 - msk_t)
+    out_t = session.run(None, {in0_name: img_t, in1_name: msk_t})[0][0]
+    out_rgb = np.transpose(out_t, (1, 2, 0))
+    # Calibrate [0,1] vs [0,255] output scale from unmasked bright context (cached per model)
+    is_unit = _LAMA_OUTPUT_IS_UNIT
+    if is_unit is None:
+        unmasked_bright = (msk_pad == 0) & (rgb.max(axis=2) >= 0.25)
+        if np.any(unmasked_bright):
+            ref_in = float(np.median(rgb[unmasked_bright]))
+            ref_out = float(np.median(out_rgb[unmasked_bright]))
+            if ref_in > 0.15:
+                is_unit = (ref_out / ref_in) < 10.0
+                _LAMA_OUTPUT_IS_UNIT = is_unit
+        if is_unit is None:
+            out_max = float(out_rgb.max())
+            is_unit = out_max <= 1.5 and float(rgb.max()) >= 0.2
+            if out_max > 2.0:
+                _LAMA_OUTPUT_IS_UNIT = False
+    if is_unit:
+        out_rgb = out_rgb * 255.0
+    out_rgb = np.clip(out_rgb, 0, 255).astype(np.uint8)
+    out_img = cv2.cvtColor(out_rgb[pad_t:pad_t + sh, pad_l:pad_l + sw], cv2.COLOR_RGB2BGR)
+    if patch_img.ndim == 2:
+        out_img = cv2.cvtColor(out_img, cv2.COLOR_BGR2GRAY)
+    return out_img
+
+
+def _tile_starts(start: int, end: int, limit: int, tile: int = 512, stride: int = 384) -> list[int]:
+    if limit <= tile:
+        return [0]
+    if (end - start) <= tile - 96:
+        center = (start + end) // 2
+        return [max(0, min(limit - tile, center - tile // 2))]
+    first = max(0, min(start - 64, limit - tile))
+    starts = [first]
+    target_end = min(limit, end + 64)
+    while starts[-1] + tile < target_end:
+        nxt = min(starts[-1] + stride, limit - tile)
+        if nxt <= starts[-1]:
+            break
+        starts.append(nxt)
+    return starts
+
+
+def _blend_lama_tiles(
+    session,
+    in0_name: str,
+    in1_name: str,
+    work_img: np.ndarray,
+    work_mask: np.ndarray,
+    y_starts: list[int],
+    x_starts: list[int],
+    target: int = 512,
+) -> np.ndarray:
+    wh, ww = work_img.shape[:2]
+    is_color = work_img.ndim == 3
+    acc_shape = (wh, ww, 3) if is_color else (wh, ww)
+    acc = np.zeros(acc_shape, dtype=np.float32)
+    wgt = np.zeros((wh, ww), dtype=np.float32)
+    ramp = np.clip(
+        np.minimum(np.arange(target, dtype=np.float32) + 1.0, np.arange(target, 0, -1, dtype=np.float32)) / 64.0,
+        0.05,
+        1.0,
+    )
+    win2d = np.outer(ramp, ramp)
+
+    for ty0 in y_starts:
+        ty1 = min(wh, ty0 + target)
+        for tx0 in x_starts:
+            tx1 = min(ww, tx0 + target)
+            sub_m = work_mask[ty0:ty1, tx0:tx1]
+            if not np.any(sub_m):
+                continue
+            sub_i = work_img[ty0:ty1, tx0:tx1]
+            out_patch = _run_lama_patch(session, in0_name, in1_name, sub_i, sub_m, target=target)
+            tw = win2d[:ty1 - ty0, :tx1 - tx0]
+            acc[ty0:ty1, tx0:tx1] += out_patch.astype(np.float32) * (tw[:, :, None] if is_color else tw)
+            wgt[ty0:ty1, tx0:tx1] += tw
+
+    res = work_img.copy()
+    valid = (work_mask > 0) & (wgt > 0)
+    if is_color:
+        res[valid] = np.clip(acc[valid] / wgt[valid][:, None], 0, 255).astype(np.uint8)
+    else:
+        res[valid] = np.clip(acc[valid] / wgt[valid], 0, 255).astype(np.uint8)
+    return res
+
+
+def _lama_supports_dynamic_hw(session) -> bool:
+    """Return True if the ONNX LaMa model accepts dynamic HxW inputs (e.g. lama_manga.onnx)."""
     try:
-        import onnxruntime as ort
-        with _LAMA_SESSION_LOCK:
-            if _LAMA_SESSION is None or _LAMA_SESSION_PATH != str(model_path):
-                _LAMA_SESSION = ort.InferenceSession(str(model_path), providers=['CPUExecutionProvider'])
-                _LAMA_SESSION_PATH = str(model_path)
-            session = _LAMA_SESSION
-        h, w = image.shape[:2]
-        target = 512
+        for inp in session.get_inputs():
+            shape = getattr(inp, 'shape', None)
+            if isinstance(shape, (list, tuple)) and len(shape) == 4:
+                h_dim, w_dim = shape[2], shape[3]
+                if isinstance(h_dim, str) or h_dim is None or isinstance(w_dim, str) or w_dim is None:
+                    return True
+                return False
+    except Exception:
+        pass
+    return False
+
+
+def lama_is_dynamic() -> bool:
+    """Check whether the active/available local LaMa model supports dynamic HxW sizing."""
+    sess = _LAMA_SESSION
+    if sess is not None:
+        return _lama_supports_dynamic_hw(sess)
+    path = _find_lama_onnx_path()
+    return path is not None and 'manga' in path.name.lower()
+
+
+def _choose_lama_target(h: int, w: int, dynamic_hw: bool) -> int:
+    if not dynamic_hw:
+        return 512
+    span = max(h, w)
+    if span <= 256:
+        return 256
+    if span <= 384:
+        return 384
+    return 512
+
+
+def _try_local_lama_onnx(image: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+    try:
+        session = _get_lama_session()
+        if session is None:
+            return None
         mask_bin = ((mask > 0).astype(np.uint8)) * 255
-        scale = min(1.0, target / max(h, w))
-        work_img = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else image
-        work_mask = cv2.resize(mask_bin, (work_img.shape[1], work_img.shape[0]), interpolation=cv2.INTER_NEAREST) if scale < 1 else mask_bin
-        wh, ww = work_img.shape[:2]
-        pad_t = (target - wh) // 2
-        pad_b = target - wh - pad_t
-        pad_l = (target - ww) // 2
-        pad_r = target - ww - pad_l
-        img_pad = np.pad(work_img, ((pad_t, pad_b), (pad_l, pad_r), (0, 0)), mode='edge') if work_img.ndim == 3 else np.pad(work_img, ((pad_t, pad_b), (pad_l, pad_r)), mode='edge')
-        msk_pad = np.pad(work_mask, ((pad_t, pad_b), (pad_l, pad_r)), mode='constant', constant_values=0)
-        bgr_pad = cv2.cvtColor(img_pad, cv2.COLOR_GRAY2BGR) if img_pad.ndim == 2 else img_pad
-        rgb = cv2.cvtColor(bgr_pad, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        img_t = np.transpose(rgb, (2, 0, 1))[None, ...]
-        msk_t = (msk_pad > 0).astype(np.float32)[None, None, ...]
-        img_t = img_t * (1.0 - msk_t)
-        inputs = {session.get_inputs()[0].name: img_t, session.get_inputs()[1].name: msk_t}
-        out_t = session.run(None, inputs)[0][0]
-        out_rgb = np.transpose(out_t, (1, 2, 0))
-        if float(out_rgb.max()) <= 1.5:
-            out_rgb = out_rgb * 255.0
-        out_rgb = np.clip(out_rgb, 0, 255).astype(np.uint8)
-        out_bgr = cv2.cvtColor(out_rgb[pad_t:pad_t + wh, pad_l:pad_l + ww], cv2.COLOR_RGB2BGR)
-        if image.ndim == 2:
-            out_bgr = cv2.cvtColor(out_bgr, cv2.COLOR_BGR2GRAY)
-        if scale < 1:
-            out_bgr = cv2.resize(out_bgr, (w, h), interpolation=cv2.INTER_CUBIC)
+        if not np.any(mask_bin):
+            return image.copy()
+        h, w = image.shape[:2]
+        dynamic_hw = _lama_supports_dynamic_hw(session)
+        target = _choose_lama_target(h, w, dynamic_hw)
+        stride = 384
+        in0, in1 = _resolve_lama_input_names(session)
+
+        if h <= target and w <= target:
+            out_img = _run_lama_patch(session, in0, in1, image, mask_bin, target=target)
+            res = image.copy()
+            res[mask_bin > 0] = out_img[mask_bin > 0]
+            return res
+
+        target = 512
+
+        ys, xs = np.where(mask_bin > 0)
+        my0, my1 = int(ys.min()), int(ys.max()) + 1
+        mx0, mx1 = int(xs.min()), int(xs.max()) + 1
+        y_starts = _tile_starts(my0, my1, h, tile=target, stride=stride)
+        x_starts = _tile_starts(mx0, mx1, w, tile=target, stride=stride)
+
+        if len(y_starts) * len(x_starts) <= 9:
+            return _blend_lama_tiles(session, in0, in1, image, mask_bin, y_starts, x_starts, target=target)
+
+        # Cap extreme full-page healing masks to <= 9 tiles over the mask's buffered bbox.
+        margin = 96
+        by0, by1 = max(0, my0 - margin), min(h, my1 + margin)
+        bx0, bx1 = max(0, mx0 - margin), min(w, mx1 + margin)
+        crop_i = image[by0:by1, bx0:bx1]
+        crop_m = mask_bin[by0:by1, bx0:bx1]
+        ch, cw = crop_i.shape[:2]
+        scale = min(1.0, (target * 2.5) / max(ch, cw))
+        sw, sh = max(1, round(cw * scale)), max(1, round(ch * scale))
+        work_img = cv2.resize(crop_i, (sw, sh), interpolation=cv2.INTER_AREA) if scale < 1.0 else crop_i
+        if scale < 1.0:
+            work_mask = (cv2.resize(crop_m, (sw, sh), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8) * 255
+        else:
+            work_mask = crop_m
+        wys, wxs = np.where(work_mask > 0)
+        if wys.size == 0:
+            return None
+        wy0, wy1 = int(wys.min()), int(wys.max()) + 1
+        wx0, wx1 = int(wxs.min()), int(wxs.max()) + 1
+        sy_starts = _tile_starts(wy0, wy1, sh, tile=target, stride=stride)
+        sx_starts = _tile_starts(wx0, wx1, sw, tile=target, stride=stride)
+        out_crop = _blend_lama_tiles(session, in0, in1, work_img, work_mask, sy_starts, sx_starts, target=target)
+        if scale < 1.0:
+            out_crop = cv2.resize(out_crop, (cw, ch), interpolation=cv2.INTER_CUBIC)
         res = image.copy()
-        res[mask_bin > 0] = out_bgr[mask_bin > 0]
+        res_view = res[by0:by1, bx0:bx1]
+        res_view[crop_m > 0] = out_crop[crop_m > 0]
         return res
     except Exception:
         return None
@@ -305,10 +574,14 @@ def _shift_fill_patch(image: np.ndarray, mask_bin: np.ndarray, comp: np.ndarray,
 
         same_comp = valid_shifted & (comp_shifted.astype(np.int32) == comp)
         diff = np.abs(gray_seed - gray_shifted)
-        # Measure patch consistency over unmasked neighbors (zero weight inside invalid shifted sources)
-        weight = (valid_shifted & (comp_shifted.astype(np.int32) == comp)).astype(np.float32) + 1e-4
+        # Measure patch consistency over unmasked neighbors; require sufficient support
+        weight = same_comp.astype(np.float32)
         wsum = cv2.boxFilter(weight, cv2.CV_32F, (7, 7), normalize=False)
-        err = cv2.boxFilter(diff * weight, cv2.CV_32F, (7, 7), normalize=False) / np.maximum(wsum, 1.0)
+        err = np.where(
+            wsum >= 4.0,
+            cv2.boxFilter(diff * weight, cv2.CV_32F, (7, 7), normalize=False) / np.maximum(wsum, 1e-4),
+            np.float32(1e6),
+        )
         better = same_comp & (mask_bin > 0) & (err < best_err)
         best_err[better] = err[better]
         best_img[better] = src_shifted[better]

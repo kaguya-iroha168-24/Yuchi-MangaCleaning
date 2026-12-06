@@ -316,12 +316,29 @@ def expand_bubble_in_doc(doc, bubble: Bubble, padding_ratio: float = 0.15) -> tu
 
 
 def expand_text_region_in_doc(doc, region: TextRegion, padding_ratio: float = 0.15) -> Rect:
-    new_rect = expand_rect(region.rect, doc.source.shape, padding_ratio)
+    rx, ry, rw, rh = region.rect
+    ux0, uy0, ux1, uy1 = rx, ry, rx + rw, ry + rh
+    for d in doc.dialogues:
+        if d.source_region_id == region.id:
+            ux0 = min(ux0, int(d.x))
+            uy0 = min(uy0, int(d.y))
+            ux1 = max(ux1, int(round(d.x + d.width)))
+            uy1 = max(uy1, int(round(d.y + d.height)))
+    base_rect = (ux0, uy0, max(8, ux1 - ux0), max(8, uy1 - uy0))
+    new_rect = expand_rect(base_rect, doc.source.shape, padding_ratio)
     nx, ny, nw, nh = new_rect
     graph = deepcopy(doc.region_graph)
     target = graph.region(region.id)
     assert target is not None
     target.rect = new_rect
+    if isinstance(target.provenance, dict):
+        from mangaclean.services.text_regions import compute_region_corner_radius
+        shape, cr = compute_region_corner_radius(doc.source, new_rect)
+        target.provenance = {
+            **{k: v for k, v in target.provenance.items() if k != 'contour'},
+            'shape': shape,
+            'corner_radius': int(cr),
+        }
     graph.validate(doc.source.shape, doc.bubbles)
     doc.region_graph = graph
     doc.dialogues = [

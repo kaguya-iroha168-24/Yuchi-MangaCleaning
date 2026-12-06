@@ -57,4 +57,10 @@ export class ViewportController {
   zoomBy(factor: number) { this.update({ zoom: Math.max(.01, Math.min(12, this.transform.zoom * factor)) }); }
   actualScale(value: number) { this.update({ fit: 'actual', zoom: Math.max(.01, Math.min(12, value)) }); }
   toggleDual() { this.update({ mode: this.transform.mode === 'dual' ? 'single' : 'dual', peek: false }); }
+  cycleMode() {
+    const order: ViewMode[] = ['dual', 'onion', 'single'];
+    const idx = order.indexOf(this.transform.mode);
+    const next = order[(idx + 1) % order.length];
+    this.update({ mode: next, peek: false });
+  }
 }

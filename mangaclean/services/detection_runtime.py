@@ -14,6 +14,9 @@ def detect_with_fallback(provider, source, working, device, cancel: Event, on_fa
     config = detection_config(SHIMA) if provider == SHIMA else None
     if config is not None: config['device'] = device
     if cancel.is_set(): raise DetectionCancelled('Scan cancelled before inference.')
+    if on_progress:
+        try: on_progress(0.12, 'Running YOLO bubble detector')
+        except Exception: pass
     reason = None
     attempts = []
     try:
@@ -31,6 +34,9 @@ def detect_with_fallback(provider, source, working, device, cancel: Event, on_fa
         batch = runner(provider, source, working, config=cpu_config)
         attempts.append({'requested_device': 'cpu', 'status': 'done'})
     if cancel.is_set(): raise DetectionCancelled('Scan cancelled; inference result discarded.')
+    if on_progress:
+        try: on_progress(0.55, f'Refining {len(batch.bubbles)} bubbles')
+        except Exception: pass
     effective = batch.metadata.get('device')
     batch.metadata.update(requested_device=device, effective_device=effective, device_attempts=attempts,
                           cpu_fallback=reason is not None, fallback_reason=reason)

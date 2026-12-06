@@ -179,3 +179,52 @@ test('the total decoded cache stays within the same pixel budget', async () => {
   assert.equal(frames.peek('2', '2:0').pageId, '2');
   assert.deepEqual(released, ['1original', '1working']);
 });
+
+test('in-flight preload survives navigation to another page and is reused when switching to that target', async () => {
+  const { PageFrames } = await load();
+  const slow = deferred();
+  const fetched = [], shown = [];
+  const frames = new PageFrames(async src => src.startsWith('p2') ? slow.promise : { src, naturalWidth: 1000, naturalHeight: 1400 }, () => {}, 20_000_000, 4);
+  const client = {
+    image: async kind => { fetched.push('cur-' + kind); return 'cur-' + kind; },
+    pageImage: async (id, kind) => { fetched.push(`p${id}-${kind}`); return `p${id}-${kind}`; },
+  };
+  await frames.load(client, '1', f => shown.push(f), 'ch:0', true);
+  // Start preloading page 2 in background
+  const pre = frames.preload(client, '2', 'ch:0');
+  // Navigating to page 3 must NOT abort page 2's in-flight preload
+  await frames.load({ image: async kind => { fetched.push('3-' + kind); return '3-' + kind; } }, '3', f => shown.push(f), 'ch:0', true);
+  // Switching to page 2 while its preload is still in flight awaits preload instead of double-fetching
+  const load2 = frames.load({ image: async () => { throw Error('Should reuse in-flight preload'); } }, '2', f => shown.push(f), 'ch:0', true);
+  slow.resolve({ src: 'p2-decoded', naturalWidth: 1000, naturalHeight: 1400 });
+  assert.equal(await pre, true);
+  assert.equal(await load2, true);
+  assert.equal(shown.at(-1).pageId, '2');
+});
+
+test('preload with skipWorking and preview metadata skips redundant working fetch and safely shares URL', async () => {
+  const { PageFrames } = await load();
+  const fetched = [], released = [];
+  const frames = new PageFrames(async src => ({ src, naturalWidth: 1114, naturalHeight: 1600 }), url => released.push(url), 20_000_000, 4);
+  const client = {
+    image: async kind => { fetched.push(`cur-${kind}`); return `cur-${kind}`; },
+    pageImage: async (id, kind) => { fetched.push(`p${id}-${kind}`); return `p${id}-${kind}`; },
+    pagePreviewMeta: async id => ({
+      pageId: id, revision: 0, width: 1114, height: 1600,
+      bubbles: [], textRegions: [{ id: 'R1', rect: [10, 10, 40, 30] }],
+      readingOrder: ['R1'], dialogues: [], workingDiffers: false,
+    }),
+  };
+  await frames.preload(client, '2', 'ch:0', { skipWorking: true });
+  assert.deepEqual(fetched, ['p2-original']);
+  const cached = frames.peek('2', 'ch:0');
+  assert.equal(cached.originalUrl, cached.workingUrl);
+  assert.equal(cached.textRegions[0].id, 'R1');
+  assert.deepEqual(cached.readingOrder, ['R1']);
+  // Show cached frame then update working image: must NOT revoke shared originalUrl!
+  await frames.load(client, '2', () => {}, 'ch:0', true);
+  await frames.loadWorking({ image: async () => 'p2-new-working' }, '2', () => {}, 'ch:1');
+  assert.deepEqual(released, []);
+  frames.dispose();
+  assert.deepEqual(released.sort(), ['p2-new-working', 'p2-original']);
+});

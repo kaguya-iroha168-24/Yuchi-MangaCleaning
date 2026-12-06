@@ -170,5 +170,185 @@ class ChapterWorkflow(unittest.TestCase):
         with ZipFile(BytesIO(exported.content)) as archive:
             self.assertEqual(sorted(archive.namelist()), ['001-p1.png', '002-p2.png'])
 
+    def test_delete_page_removes_duplicate_and_active_page_safely(self):
+        pages = self.import_pages(3)
+        chapter = main.store.chapter
+        second_file = chapter.folder / (pages[1]['id'] + '.mangaclean')
+        self.assertTrue(second_file.is_file())
+
+        # Delete non-active page
+        res = self.post(f"/v1/pages/{pages[1]['id']}/delete")
+        self.assertEqual(res.status_code, 200, res.text)
+        remaining = [p['id'] for p in res.json()['chapter']['pages']]
+        self.assertEqual(remaining, [pages[0]['id'], pages[2]['id']])
+        self.assertFalse(second_file.exists())
+        self.assertEqual(res.json()['chapter']['activePageId'], pages[0]['id'])
+
+        # Delete active page -> switches cleanly to adjacent page
+        first_file = chapter.folder / (pages[0]['id'] + '.mangaclean')
+        res2 = self.post(f"/v1/pages/{pages[0]['id']}/delete")
+        self.assertEqual(res2.status_code, 200, res2.text)
+        self.assertEqual([p['id'] for p in res2.json()['chapter']['pages']], [pages[2]['id']])
+        self.assertEqual(res2.json()['chapter']['activePageId'], pages[2]['id'])
+        self.assertEqual(main.store.document.region_graph.page_id, pages[2]['id'])
+        self.assertFalse(first_file.exists())
+
+        # Cannot delete last remaining page
+        res_last = self.post(f"/v1/pages/{pages[2]['id']}/delete")
+        self.assertEqual(res_last.status_code, 409)
+
+    def test_cbz_zip_pdf_import_and_krita_psd_cbz_pdf_export_roundtrip(self):
+        from PIL import Image
+        import xml.etree.ElementTree as ET
+
+        img_a = np.full((90, 70, 3), 245, np.uint8)
+        img_a[15:30, 15:35] = [10, 20, 210]
+        img_b = np.full((90, 70, 3), 220, np.uint8)
+        img_b[40:55, 20:50] = [200, 30, 10]
+        img_c = np.full((90, 70, 3), 195, np.uint8)
+        _, png_a = cv2.imencode('.png', img_a)
+        _, png_b = cv2.imencode('.png', img_b)
+        _, jpg_c = cv2.imencode('.jpg', img_c)
+
+        # Build a .cbz with reverse-alphabetical / non-padded numbering + macOS junk entries
+        cbz_buf = BytesIO()
+        with ZipFile(cbz_buf, 'w') as zf:
+            zf.writestr('__MACOSX/._page_2.png', b'junk')
+            zf.writestr('ComicInfo.xml', b'<ComicInfo/>')
+            zf.writestr('ch01/page_10.jpg', jpg_c.tobytes())
+            zf.writestr('ch01/page_2.png', png_b.tobytes())
+            zf.writestr('ch01/page_1.png', png_a.tobytes())
+
+        opened = self.client.post(
+            '/v1/open?discard=true',
+            headers=self.headers,
+            files={'file': ('chapter_01.cbz', BytesIO(cbz_buf.getvalue()), 'application/octet-stream')},
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
+        cbz_pages = opened.json()['chapter']['pages']
+        self.assertEqual([p['name'] for p in cbz_pages], ['page_1.png', 'page_2.png', 'page_10.jpg'])
+        self.assertEqual(cbz_pages[0]['height'], 90)
+
+        # Append a single .zip page via /v1/pages/import?append=true
+        zip_buf = BytesIO()
+        with ZipFile(zip_buf, 'w') as zf:
+            zf.writestr('extra_11.png', png_a.tobytes())
+        appended = self.client.post(
+            '/v1/pages/import?append=true',
+            headers=self.headers,
+            files=[('files', ('extra.zip', BytesIO(zip_buf.getvalue()), 'application/zip'))],
+        )
+        self.assertEqual(appended.status_code, 200, appended.text)
+        self.assertEqual(len(appended.json()['chapter']['pages']), 4)
+
+        # Export CBZ -> verify ComicInfo.xml + 4 images
+        cbz_out = self.client.get('/v1/export/cbz?kind=png&scope=chapter', headers=self.headers)
+        self.assertEqual(cbz_out.status_code, 200, cbz_out.text)
+        with ZipFile(BytesIO(cbz_out.content)) as zf:
+            names = zf.namelist()
+            self.assertIn('ComicInfo.xml', names)
+            self.assertEqual(sorted(n for n in names if n.endswith('.png')), ['001.png', '002.png', '003.png', '004.png'])
+
+        # Export PDF -> verify multi-page PDF and round-trip open via /v1/open
+        pdf_out = self.client.get('/v1/export/pdf?scope=chapter', headers=self.headers)
+        self.assertEqual(pdf_out.status_code, 200, pdf_out.text)
+        self.assertEqual(pdf_out.headers['content-type'], 'application/pdf')
+        self.assertTrue(pdf_out.content.startswith(b'%PDF'))
+
+        reopened_pdf = self.client.post(
+            '/v1/open?discard=true',
+            headers=self.headers,
+            files={'file': ('chapter.pdf', BytesIO(pdf_out.content), 'application/pdf')},
+        )
+        self.assertEqual(reopened_pdf.status_code, 200, reopened_pdf.text)
+        pdf_pages = reopened_pdf.json()['chapter']['pages']
+        self.assertEqual(len(pdf_pages), 4)
+        self.assertEqual((pdf_pages[0]['width'], pdf_pages[0]['height']), (70, 90))
+
+        # Krita (.ora) single page & multi-page zip export
+        ora_single = self.client.get('/v1/export/krita?scope=page', headers=self.headers)
+        self.assertEqual(ora_single.status_code, 200, ora_single.text)
+        self.assertEqual(ora_single.headers['content-type'], 'image/openraster')
+        with ZipFile(BytesIO(ora_single.content)) as zf:
+            self.assertEqual(zf.read('mimetype'), b'image/openraster')
+            for expected in ('stack.xml', 'mergedimage.png', 'data/01_Original_Raw.png', 'data/02_Cleaned_Inpaint.png', 'data/03_Typeset_Text.png', 'data/04_Redraw_SFX.png'):
+                self.assertIn(expected, zf.namelist())
+            root = ET.fromstring(zf.read('stack.xml'))
+            self.assertEqual((root.attrib['w'], root.attrib['h']), ('70', '90'))
+
+        ora_zip = self.client.get('/v1/export/krita?scope=chapter', headers=self.headers)
+        self.assertEqual(ora_zip.status_code, 200, ora_zip.text)
+        with ZipFile(BytesIO(ora_zip.content)) as zf:
+            self.assertEqual(len([n for n in zf.namelist() if n.endswith('.ora')]), 4)
+
+        # Layered Photoshop (.psd) single page & multi-page zip export
+        psd_single = self.client.get('/v1/export/psd?scope=page', headers=self.headers)
+        self.assertEqual(psd_single.status_code, 200, psd_single.text)
+        self.assertEqual(psd_single.headers['content-type'], 'image/vnd.adobe.photoshop')
+        with Image.open(BytesIO(psd_single.content)) as psd_img:
+            self.assertEqual(psd_img.format, 'PSD')
+            self.assertEqual(psd_img.size, (70, 90))
+            layer_names = [layer[0] for layer in getattr(psd_img, 'layers', [])]
+            self.assertEqual(layer_names, ['1 - Original Raw', '2 - Cleaned Artwork', '3 - Typeset Text', '4 - SFX Redraw'])
+
+        psd_zip = self.client.get('/v1/export/psd?scope=chapter', headers=self.headers)
+        self.assertEqual(psd_zip.status_code, 200, psd_zip.text)
+        with ZipFile(BytesIO(psd_zip.content)) as zf:
+            self.assertEqual(len([n for n in zf.namelist() if n.endswith('.psd')]), 4)
+
+    def test_reorder_and_batch_delete_pages(self):
+        pages = self.import_pages(4)
+        ids = [p['id'] for p in pages]
+        active_before = main.store.chapter.active
+        self.assertEqual(active_before, ids[0])
+
+        # Reorder pages: move page 4 to first position
+        reordered_ids = [ids[3], ids[0], ids[2], ids[1]]
+        res_reorder = self.post('/v1/pages/reorder', {'ids': reordered_ids})
+        self.assertEqual(res_reorder.status_code, 200, res_reorder.text)
+        self.assertEqual([p['id'] for p in res_reorder.json()['chapter']['pages']], reordered_ids)
+        self.assertEqual(res_reorder.json()['chapter']['activePageId'], active_before)
+
+        # Invalid reorder (missing id) -> 422
+        bad_reorder = self.post('/v1/pages/reorder', {'ids': reordered_ids[:3]})
+        self.assertEqual(bad_reorder.status_code, 422)
+
+        # Batch delete active page + another page -> switches to surviving page cleanly
+        del_res = self.post('/v1/pages/delete-batch', {'ids': [ids[0], ids[2]]})
+        self.assertEqual(del_res.status_code, 200, del_res.text)
+        surviving = [p['id'] for p in del_res.json()['chapter']['pages']]
+        self.assertEqual(surviving, [ids[3], ids[1]])
+        self.assertIn(del_res.json()['chapter']['activePageId'], surviving)
+        self.assertEqual(main.store.document.region_graph.page_id, del_res.json()['chapter']['activePageId'])
+
+        # Reject deleting all remaining pages
+        bad_del = self.post('/v1/pages/delete-batch', {'ids': surviving})
+        self.assertEqual(bad_del.status_code, 409)
+
+    def test_fast_activate_omit_thumbnails_and_preview_meta(self):
+        pages = self.import_pages(3)
+        # Add a text region on page 1 so preview-meta exposes regions & reading order
+        self.post('/v1/text-regions', {'rect': [10, 10, 30, 40], 'text': 'Halo', 'bubbleId': None})
+        p0, p1 = pages[0]['id'], pages[1]['id']
+        # Fast activate with defer_flush=1&omit_thumbnails=1 omits heavy base64 thumbnails
+        res = self.post(f'/v1/pages/{p1}/activate?defer_flush=1&omit_thumbnails=1')
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body['chapter']['activePageId'], p1)
+        for row in body['chapter']['pages']:
+            self.assertNotIn('thumbnail', row)
+        # Lightweight preview-meta reads inactive page 0 metadata without switching active page
+        meta = self.client.get(f'/v1/pages/{p0}/preview-meta', headers=self.headers)
+        self.assertEqual(meta.status_code, 200, meta.text)
+        mjson = meta.json()
+        self.assertEqual(mjson['pageId'], p0)
+        self.assertEqual(len(mjson['textRegions']), 1)
+        self.assertEqual(mjson['textRegions'][0]['text'], 'Halo')
+        self.assertEqual(main.store.chapter.active, p1)
+        # Unmodified page 2 reports workingDiffers=False
+        meta2 = self.client.get(f"/v1/pages/{pages[2]['id']}/preview-meta", headers=self.headers)
+        self.assertEqual(meta2.status_code, 200, meta2.text)
+        self.assertFalse(meta2.json()['workingDiffers'])
+
 
 if __name__=='__main__':unittest.main()

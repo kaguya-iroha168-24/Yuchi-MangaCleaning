@@ -343,8 +343,17 @@ export class TypographySession {
     const otherDialogue = base.bubble_id && [...this.saved.values()].some(text => text.id !== id && text.bubble_id === base.bubble_id);
     const bubble = base.bubble_id && !otherDialogue ? this.bubbleRects.get(base.bubble_id) : undefined;
     const [x, y, width, height] = bubble ?? [base.x, base.y, base.width, base.height];
-    const patch = { x, y, width, height, auto_fit: true, minimum_size: 8,
-      padding: Math.min(base.padding, Math.max(2, Math.min(6, Math.floor(Math.min(width, height) / 12)))) };
+    const targetSize = !preset && base.size < 24 ? 26 : base.size;
+    const patch = {
+      x,
+      y,
+      width,
+      height,
+      size: targetSize,
+      auto_fit: true,
+      minimum_size: 8,
+      padding: Math.min(base.padding, Math.max(1, Math.min(3, Math.round(Math.min(width, height) * 0.02)))),
+    };
     const preview = api.post<TypographyRender & { presetPatch?: Partial<Dialogue> }>('/v1/typography/preview', {
       pageId: page, dialogue: dialogueFields({ ...base, ...patch }), preset,
     });
@@ -357,7 +366,7 @@ export class TypographySession {
     this.edit(id, { ...patch, ...layer.presetPatch });
     await this.flush();
     return preset ? `Manga lettering · ${layer.resolvedFamily} · ${layer.effectiveSize} px.`
-      : `Fitted at ${layer.effectiveSize} px. Requested size stays ${base.size} px.`;
+      : `Fitted at ${layer.effectiveSize} px. Requested size stays ${targetSize} px.`;
   }
   discard(id: string) {
     const drafts = { ...this.snapshot.drafts }; delete drafts[id];
@@ -370,22 +379,36 @@ export class TypographySession {
     if (!Object.keys(this.snapshot.drafts).length) return;
     if (!this.api) throw new Error('Local engine is unavailable; typography changes are not confirmed.');
     const page = this.page, api = this.api;
+    const attempted: Record<string, Dialogue> = {};
     this.commit = (async () => {
+      let firstError: unknown = null;
       for (const id of Object.keys(this.snapshot.drafts)) {
         const text = this.snapshot.drafts[id]; if (!text || page !== this.page) continue;
-        const result = await api.post<State>(`/v1/dialogues/${encodeURIComponent(id)}`, dialogueFields(text));
-        if (page !== this.page) return;
-        const drafts = { ...this.snapshot.drafts };
-        if (drafts[id] === text) delete drafts[id];
-        this.snapshot = { ...this.snapshot, drafts };
-        if (result.document) this.saved = new Map(result.document.dialogues.map(item => [item.id, item]));
-        this.callbacks.state(result); this.request(this.snapshot.drafts[id] ?? this.saved.get(id)!); this.publish();
+        attempted[id] = text;
+        try {
+          const result = await api.post<State>(`/v1/dialogues/${encodeURIComponent(id)}`, dialogueFields(text));
+          if (page !== this.page) return;
+          const drafts = { ...this.snapshot.drafts };
+          if (drafts[id] === text) delete drafts[id];
+          const errors = { ...this.snapshot.errors };
+          delete errors[id];
+          this.snapshot = { ...this.snapshot, drafts, errors };
+          if (result.document) this.saved = new Map(result.document.dialogues.map(item => [item.id, item]));
+          this.callbacks.state(result); this.request(this.snapshot.drafts[id] ?? this.saved.get(id)!); this.publish();
+        } catch (err) {
+          if (page !== this.page) return;
+          firstError ??= err;
+          const message = err instanceof Error ? err.message : String(err);
+          this.snapshot = { ...this.snapshot, errors: { ...this.snapshot.errors, [id]: message } };
+          this.publish();
+        }
       }
+      if (firstError) throw firstError;
     })();
     try { await this.commit; }
     catch (error) { this.callbacks.error(error); throw error; }
     finally { this.commit = null; this.publish(); }
-    if (Object.keys(this.snapshot.drafts).length) return this.flush();
+    if (Object.keys(this.snapshot.drafts).some(id => this.snapshot.drafts[id] !== attempted[id])) return this.flush();
   }
   private request(text: Dialogue) {
     if (!text || !this.api || !this.page || this.disposed) return;

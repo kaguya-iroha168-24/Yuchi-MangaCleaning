@@ -11,6 +11,8 @@ import json
 import math
 import os
 import subprocess
+import sys
+import importlib.util
 
 import cv2
 import numpy as np
@@ -33,10 +35,18 @@ class TypesettingUnavailable(RuntimeError):
 class Session:
     def __init__(self):
         self.stamp = renderer_stamp()
-        config = json.loads((ROOT/'configs/ocr.json').read_text(encoding='utf-8'))
-        python = Path(config['python'])
-        if not python.is_file():
-            raise TypesettingUnavailable('Existing Pillow runtime is unavailable. No installation was attempted.')
+        python = None
+        if importlib.util.find_spec('PIL') is not None and importlib.util.find_spec('fontTools') is not None:
+            python = Path(sys.executable)
+        if python is None or not python.is_file():
+            ocr_cfg = ROOT/'configs/ocr.json'
+            if ocr_cfg.is_file():
+                config = json.loads(ocr_cfg.read_text(encoding='utf-8'))
+                cand = Path(config.get('python', ''))
+                if cand.is_file():
+                    python = cand
+        if python is None or not python.is_file():
+            raise TypesettingUnavailable('Existing Pillow/fontTools runtime is unavailable. No installation was attempted.')
         cache = ROOT/'.cache/typesetting'
         cache.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
@@ -44,10 +54,14 @@ class Session:
             folder = cache/name; folder.mkdir(exist_ok=True); env[key] = str(folder)
         env.update(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH='', PYTHONIOENCODING='utf-8', HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
         self.log = (cache/'worker.log').open('a', encoding='utf-8')
-        self.process = subprocess.Popen([str(python), '-B', '-u', str(ROOT/'scripts/typesetting_worker.py')],
-            cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
-            text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        self.responses = Queue(maxsize=2)
+        try:
+            self.process = subprocess.Popen([str(python), '-B', '-u', str(ROOT/'scripts/typesetting_worker.py')],
+                cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
+                text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        except Exception:
+            self.log.close()
+            raise
+        self.responses = Queue()
         def read():
             try:
                 for line in self.process.stdout:

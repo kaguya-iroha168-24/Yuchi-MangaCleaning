@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import zipfile
+import zlib
 import struct
 
 import cv2
@@ -18,7 +19,7 @@ from mangaclean.core.bubble_review import REVIEW_DECISIONS, CANDIDATE_KINDS, CLE
 from mangaclean.core.region_graph import RegionGraph, image_digest
 
 
-def save_project(path, snapshot, overwrite=False, *, fast_raster=False):
+def save_project(path, snapshot, overwrite=False, *, fast_raster=False, raster_cache=None):
     target = Path(path)
     if target.exists() and not overwrite:
         raise FileExistsError('Project exists; choose a new name or confirm replacement.')
@@ -54,22 +55,61 @@ def save_project(path, snapshot, overwrite=False, *, fast_raster=False):
         ok, encoded = cv2.imencode('.png', array, params)
         if not ok: raise ValueError('Could not encode project image.')
         return encoded.tobytes()
+    def cached_png(cache_ns, array):
+        if raster_cache is not None:
+            key = (cache_ns, id(array), array.shape)
+            hit = raster_cache.get(key)
+            if hit is not None:
+                return hit
+            encoded = encode_png(array)
+            raster_cache[key] = encoded
+            return encoded
+        return encode_png(array)
     def png(package, name, array):
         package.writestr(name, encode_png(array))
     try:
-        zip_compression = zipfile.ZIP_STORED if fast_raster else zipfile.ZIP_DEFLATED
-        with zipfile.ZipFile(temp, 'w', zip_compression) as package:
-            original = encode_png(snapshot['source'])
-            working = encode_png(snapshot['clean']) if snapshot['clean'] is not None else original
-            if 'document' in snapshot and snapshot['document'] is not None:
-                doc = snapshot['document']
+        manifest_compress = zipfile.ZIP_STORED if fast_raster else zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(temp, 'w', zipfile.ZIP_STORED) as package:
+            source_arr = snapshot['source']
+            clean_arr = snapshot['clean']
+            doc = snapshot.get('document')
+            source_cache_key = ('source', id(source_arr), source_arr.shape, graph_data['source_sha256'])
+            original = raster_cache.get(source_cache_key) if raster_cache is not None else None
+            if original is None and fast_raster and doc is not None:
+                doc_src_key = (id(source_arr), source_arr.shape, graph_data['source_sha256'])
+                if getattr(doc, '_encoded_source_sha_key', None) == doc_src_key and getattr(doc, '_encoded_source', None) is not None:
+                    original = doc._encoded_source
+            if original is None:
+                original = encode_png(source_arr)
+            if raster_cache is not None:
+                raster_cache[source_cache_key] = original
+            if doc is not None:
                 doc._encoded_source = original
-                doc._encoded_source_id = id(snapshot['source'])
+                doc._encoded_source_sha_key = (id(source_arr), source_arr.shape, graph_data['source_sha256'])
+                doc._encoded_source_key = (id(source_arr), source_arr.shape)
+
+            if clean_arr is None or clean_arr is source_arr:
+                working = original
+            else:
+                clean_key = ('clean', id(clean_arr), clean_arr.shape)
+                working = raster_cache.get(clean_key) if raster_cache is not None else None
+                if working is None:
+                    if fast_raster and np.array_equal(clean_arr, source_arr):
+                        working = original
+                    else:
+                        working = encode_png(clean_arr)
+                    if raster_cache is not None:
+                        raster_cache[clean_key] = working
+
             package.writestr('original.png', original)
             package.writestr('working.png', working)
-            png(package,'mask.png',snapshot['mask'])
+            package.writestr('mask.png', cached_png('mask', snapshot['mask']))
             if snapshot['manual_mask'] is not None:
-                png(package,'manual.png',snapshot['manual_mask'])
+                package.writestr('manual.png', cached_png('manual', snapshot['manual_mask']))
+            if snapshot.get('healed_mask') is not None:
+                package.writestr('healed.png', cached_png('healed', snapshot['healed_mask']))
+            if snapshot.get('text_clean_mask') is not None:
+                package.writestr('text_clean.png', cached_png('text_clean', snapshot['text_clean_mask']))
             for n, bubble in enumerate(snapshot['bubbles']):
                 manifest['bubbles'].append({'id':bubble.id, 'rect':list(bubble.rect), 'reviewed':bubble.reviewed,
                     'method':bubble.method, 'glyph_count':bubble.glyph_count,
@@ -87,11 +127,19 @@ def save_project(path, snapshot, overwrite=False, *, fast_raster=False):
             encoded_manifest=json.dumps(manifest,ensure_ascii=False,allow_nan=False).encode('utf-8')
             if len(encoded_manifest)>2_000_000:
                 raise ValueError('Project metadata exceeds the supported manifest size.')
-            package.writestr('manifest.json',encoded_manifest)
+            package.writestr('manifest.json',encoded_manifest,compress_type=manifest_compress)
+        if not fast_raster:
+            with open(temp, 'rb+') as stream:
+                os.fsync(stream.fileno())
         if overwrite:
             os.replace(temp,target)
         else:
-            os.link(temp,target)  # atomic no-clobber creation on local NTFS
+            try:
+                os.link(temp,target)  # atomic no-clobber creation on local NTFS
+            except OSError:
+                if target.exists():
+                    raise FileExistsError('Project exists; choose a new name or confirm replacement.')
+                os.replace(temp,target)
         return target
     finally:
         if os.path.exists(temp): os.unlink(temp)
@@ -101,15 +149,29 @@ def load_project(path):
     try:
         with zipfile.ZipFile(path) as package:
             infos = package.infolist()
-            if len(infos)>1010 or sum(i.file_size for i in infos)>300_000_000:
+            if len(infos)>1012 or sum(i.file_size for i in infos)>300_000_000:
                 raise ValueError('Project package is too large.')
             if len({i.filename for i in infos})!=len(infos):
                 raise ValueError('Duplicate project assets; refusing an ambiguous migration.')
+            total_bytes_read = 0
             def read(name, limit=100_000_000):
+                nonlocal total_bytes_read
                 try: info=package.getinfo(name)
                 except KeyError: raise ValueError(f'Missing project asset: {name}') from None
                 if info.file_size>limit: raise ValueError('Project asset exceeds the size limit.')
-                return package.read(name)
+                chunks = []
+                size = 0
+                with package.open(info) as stream:
+                    while True:
+                        chunk = stream.read(65536)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        total_bytes_read += len(chunk)
+                        if size > limit or total_bytes_read > 300_000_000:
+                            raise ValueError('Project asset exceeds the size limit.')
+                        chunks.append(chunk)
+                return b''.join(chunks)
             manifest=json.loads(read('manifest.json',2_000_000))
             if not isinstance(manifest,dict):raise ValueError('Project manifest must be an object.')
             if manifest.get('format')!='MangaClean' or type(manifest.get('version')) is not int or manifest['version'] not in (1,2,3,4):
@@ -130,11 +192,16 @@ def load_project(path):
             source=image('original.png'); working=image('working.png'); mask=image('mask.png')
             validate_image(source); validate_image(working); validate_mask(mask,source.shape)
             if working.shape!=source.shape: raise ValueError('Working image dimensions do not match original.')
-            manual=image('manual.png') if 'manual.png' in package.namelist() else None
+            names = set(package.namelist())
+            manual=image('manual.png') if 'manual.png' in names else None
             if manual is not None: validate_mask(manual,source.shape)
+            healed=image('healed.png') if 'healed.png' in names else None
+            if healed is not None: validate_mask(healed,source.shape)
+            text_clean=image('text_clean.png') if 'text_clean.png' in names else None
+            if text_clean is not None: validate_mask(text_clean,source.shape)
             if len(manifest['bubbles'])>200 or len(manifest['dialogues'])>200:
                 raise ValueError('Project supports at most 200 bubbles and 200 text objects.')
-            known_assets={'manifest.json','original.png','working.png','mask.png','manual.png'}
+            known_assets={'manifest.json','original.png','working.png','mask.png','manual.png','healed.png','text_clean.png'}
             for n in range(len(manifest['bubbles'])):
                 known_assets.update(f'bubbles/{n}/{key}.png' for key in ('interior','text','shape','last_applied_mask','last_before'))
             if any(not i.is_dir() and i.filename not in known_assets for i in infos):
@@ -232,8 +299,9 @@ def load_project(path):
                 if text.source_region_id is not None and graph.region(text.source_region_id) is None:
                     raise ValueError('Dialogue references a missing source TextRegion.')
             return {'source':source,'clean':working if manifest['clean_present'] else None,
-                    'mask':mask,'manual_mask':manual,'bubbles':bubbles,'dialogues':dialogues,
+                    'mask':mask,'manual_mask':manual,'healed_mask':healed,'text_clean_mask':text_clean,
+                    'bubbles':bubbles,'dialogues':dialogues,
                     'path':Path(manifest['source_name']).name,'active_text_id':manifest.get('active_text_id'),
                     'detection_runs':runs,'region_graph':graph,'composition':composition}
-    except (zipfile.BadZipFile,json.JSONDecodeError,KeyError,TypeError,OverflowError) as error:
+    except (zipfile.BadZipFile,json.JSONDecodeError,KeyError,TypeError,OverflowError,RuntimeError,NotImplementedError,zlib.error) as error:
         raise ValueError(f'Invalid MangaClean project: {error}') from error

@@ -7,8 +7,10 @@ from time import perf_counter
 import numpy as np
 import cv2
 
-from mangaclean.core.bubble_detector import detect_bubbles, estimate_bubble
+from mangaclean.core.bubble_detector import Bubble, detect_bubbles, estimate_bubble
+from mangaclean.core.detector import detect_text
 from mangaclean.core.mask_processor import validate_image
+from mangaclean.core.text_cleaning import selection_mask
 from .yuchi_process import YuchiProcess
 
 YUCHI = 'yuchi_v4'
@@ -68,7 +70,6 @@ def detect(provider, source, working, padding=2, config=None):
             # Keep tiny edge candidates reviewable without violating the CV ROI minimum.
             a,b=max(0,min(a,width-8)),max(0,min(b,height-8))
             c,d=min(width,max(c,a+8)),min(height,max(d,b+8))
-        bubble = estimate_bubble(working, (a, b, c-a, d-b), padding=padding)
         if provider == SHIMA:
             bounds = prediction.get('mask_bounds')
             if not isinstance(bounds,list) or len(bounds)!=4 or not all(type(v)is int for v in bounds):
@@ -76,6 +77,9 @@ def detect(provider, source, working, padding=2, config=None):
             mx,my,mw,mh=bounds
             if min(bounds)<0 or mx+mw>width or my+mh>height:
                 raise ValueError('Segmentation lies outside native image coordinates.')
+            roi_rect = (a, b, c - a, d - b)
+            crop = working[b:d, a:c]
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
             shape=np.zeros((d-b,c-a),np.uint8)
             if mw and mh:
                 pixels=cv2.imdecode(np.frombuffer(base64.b64decode(prediction['mask_png'],validate=True),np.uint8),cv2.IMREAD_GRAYSCALE)
@@ -84,10 +88,22 @@ def detect(provider, source, working, padding=2, config=None):
                 left,top=max(a,mx),max(b,my);right,bottom=min(c,mx+mw),min(d,my+mh)
                 if right>left and bottom>top:
                     shape[top-b:bottom-b,left-a:right-a]=pixels[top-my:bottom-my,left-mx:right-mx]
-            bubble.segmentation=shape
-            bubble.interior=cv2.erode(shape,np.ones((7,7),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
-            bubble.text &= bubble.interior
-            bubble.__dict__.pop('contours',None)
+            erode_k=5 if min(c-a,d-b)<=80 else 7
+            interior=cv2.erode(shape,np.ones((erode_k,erode_k),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
+            manual_text=selection_mask(crop,(0,0,c-a,d-b),padding).mask if np.mean(gray>=205)>=.5 else None
+            detected=detect_text(crop,(0,0,c-a,d-b))
+            text_mask=(manual_text if manual_text is not None else detected.mask)&interior
+            bubble=Bubble(
+                roi_rect,
+                interior,
+                text_mask,
+                'Shima V1',
+                glyph_count=detected.component_count,
+                segmentation=shape,
+                text_regions=tuple((a+ta,b+tb,tc,td) for ta,tb,tc,td in detected.regions),
+            )
+        else:
+            bubble = estimate_bubble(working, (a, b, c-a, d-b), padding=padding)
         bubble.method = 'Shima V1' if provider == SHIMA else 'Yuchi Fine-Tuned v4'
         bubble.confidence = score
         bubble.provenance = {'provider': provider, 'checkpoint': metadata['checkpoint'],

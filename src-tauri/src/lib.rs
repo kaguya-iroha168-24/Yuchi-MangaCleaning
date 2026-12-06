@@ -22,6 +22,100 @@ struct BackendState {
 
 #[cfg(windows)]
 static INSTANCE_MUTEX: Mutex<Option<isize>> = Mutex::new(None);
+#[cfg(windows)]
+static BACKEND_JOB: Mutex<Option<isize>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn assign_child_to_kill_on_close_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    struct IoCounters {
+        read_op: u64, write_op: u64, other_op: u64,
+        read_tr: u64, write_tr: u64, other_tr: u64,
+    }
+    #[repr(C)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attrs: *const core::ffi::c_void, name: *const u16) -> isize;
+        fn SetInformationJobObject(job: isize, class: u32, info: *const core::ffi::c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
+    }
+    let job_handle = {
+        let Ok(mut guard) = BACKEND_JOB.lock() else { return; };
+        if let Some(h) = *guard {
+            h
+        } else {
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if h == 0 { return; }
+                let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
+                info.basic_limit_information.limit_flags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                let _ = SetInformationJobObject(
+                    h,
+                    9, // JobObjectExtendedLimitInformation
+                    &info as *const _ as *const core::ffi::c_void,
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+                *guard = Some(h);
+                h
+            }
+        }
+    };
+    unsafe {
+        let _ = AssignProcessToJobObject(job_handle, child.as_raw_handle() as isize);
+    }
+}
+
+#[cfg(windows)]
+fn query_system_ram_gb() -> (f64, f64, i64) {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+    }
+    unsafe {
+        let mut status: MemoryStatusEx = std::mem::zeroed();
+        status.dw_length = std::mem::size_of::<MemoryStatusEx>() as u32;
+        if GlobalMemoryStatusEx(&mut status) != 0 && status.ull_total_phys > 0 {
+            let total_gb = (status.ull_total_phys as f64 / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+            let used_bytes = status.ull_total_phys.saturating_sub(status.ull_avail_phys);
+            let used_gb = (used_bytes as f64 / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+            return (total_gb, used_gb, status.dw_memory_load as i64);
+        }
+    }
+    (0.0, 0.0, 0)
+}
 
 fn workspace() -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
@@ -33,7 +127,7 @@ fn workspace() -> Result<PathBuf, String> {
     let root = std::env::current_exe().map_err(|error| error.to_string())?
         .parent().ok_or("Application directory unavailable")?.join("runtime/app");
     if !root.join("backend/main.py").is_file() {
-        return Err("Application backend is missing. Keep the runtime folder beside MangaClean.exe.".into());
+        return Err("Application backend is missing. Keep the runtime folder beside the executable.".into());
     }
     Ok(root)
 }
@@ -59,13 +153,16 @@ fn health(port: u16, token: &str) -> bool {
 
 fn stop_backend(child: &mut Child, session: &Session) {
     let address = session.base_url.trim_start_matches("http://");
-    if let Ok(mut stream) = TcpStream::connect(address) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-        let request = format!(
-            "POST /v1/shutdown HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            session.token
-        );
-        let _ = stream.write_all(request.as_bytes());
+    if let Ok(addr) = address.parse() {
+        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+            let request = format!(
+                "POST /v1/shutdown HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                session.token
+            );
+            let _ = stream.write_all(request.as_bytes());
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
@@ -101,6 +198,9 @@ fn frontend_origin(url: &tauri::Url) -> Result<String, String> {
 
 fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<(u16, Session, u32), String> {
     let mut guard = state.running.lock().map_err(|_| "Backend state unavailable")?;
+    if state.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Application is shutting down.".into());
+    }
     if let Some((child, session)) = guard.as_mut() {
         if child.try_wait().map_err(|error| error.to_string())?.is_none() {
             let port = tauri::Url::parse(&session.base_url).ok().and_then(|url| url.port()).ok_or("Backend address unavailable")?;
@@ -124,6 +224,13 @@ fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<
     let cache = root.join(".cache");
     let temp = cache.join("tmp");
     std::fs::create_dir_all(&temp).map_err(|error| error.to_string())?;
+    let stderr_log = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(cache.join("backend-stderr.log"))
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
     let mut command = Command::new(python);
     command.current_dir(&root)
         .args(["-m", "backend.main", "--port", &port.to_string()])
@@ -136,7 +243,7 @@ fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_log);
     if let Some(orig) = origin {
         command.env("YUCHI_FRONTEND_ORIGIN", orig);
     }
@@ -148,10 +255,26 @@ fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<
         command.creation_flags(0x08000000);
     }
     let child = command.spawn().map_err(|error| format!("Backend failed to start: {error}"))?;
+    #[cfg(windows)]
+    assign_child_to_kill_on_close_job(&child);
     let pid = child.id();
     let session = Session { base_url: format!("http://127.0.0.1:{port}"), token };
     *guard = Some((child, session.clone()));
     Ok((port, session, pid))
+}
+
+fn read_backend_stderr_tail(cache: &std::path::Path) -> String {
+    std::fs::read_to_string(cache.join("backend-stderr.log"))
+        .ok()
+        .map(|s| {
+            let trimmed = s.trim();
+            if trimmed.len() > 600 {
+                trimmed[trimmed.len() - 600..].to_string()
+            } else {
+                trimmed.to_string()
+            }
+        })
+        .unwrap_or_default()
 }
 
 fn wait_for_backend_healthy(state: &BackendState, port: u16, session: &Session, pid: u32) -> Result<Session, String> {
@@ -159,6 +282,13 @@ fn wait_for_backend_healthy(state: &BackendState, port: u16, session: &Session, 
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         if state.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Ok(mut guard) = state.running.lock() {
+                if guard.as_ref().map(|(c, _)| c.id()) == Some(pid) {
+                    if let Some((mut child, s)) = guard.take() {
+                        stop_backend(&mut child, &s);
+                    }
+                }
+            }
             return Err("Application is shutting down.".into());
         }
         if health(port, &session.token) {
@@ -174,7 +304,11 @@ fn wait_for_backend_healthy(state: &BackendState, port: u16, session: &Session, 
                 Some((child, _)) if child.id() == pid => {
                     if child.try_wait().map_err(|error| error.to_string())?.is_some() {
                         *guard = None;
-                        return Err("Python backend exited during startup. Check the local runtime and dependencies.".into());
+                        let detail = read_backend_stderr_tail(&cache);
+                        if detail.is_empty() {
+                            return Err("Python backend exited during startup. Check the local runtime and dependencies.".into());
+                        }
+                        return Err(format!("Python backend exited during startup: {detail}"));
                     }
                 }
                 _ => return Err("Backend session was replaced or stopped.".into()),
@@ -189,16 +323,26 @@ fn wait_for_backend_healthy(state: &BackendState, port: u16, session: &Session, 
             }
         }
     }
-    Err("Python backend did not pass its health check in 20 seconds.".into())
+    let detail = read_backend_stderr_tail(&cache);
+    if detail.is_empty() {
+        Err("Python backend did not pass its health check in 20 seconds.".into())
+    } else {
+        Err(format!("Python backend did not pass its health check in 20 seconds. Log: {detail}"))
+    }
 }
 
 #[tauri::command]
-async fn bootstrap(window: tauri::WebviewWindow, state: State<'_, BackendState>) -> Result<Session, String> {
+async fn bootstrap(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Session, String> {
     // Use the actual native URL, including Tauri CLI's built-in dev server.
     // No token or caller-supplied origin is accepted from React.
     let origin = frontend_origin(&window.url().map_err(|error| error.to_string())?)?;
-    let (port, session, pid) = ensure_backend_process(&state, Some(&origin))?;
-    wait_for_backend_healthy(&state, port, &session, pid)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BackendState>();
+        let (port, session, pid) = ensure_backend_process(&state, Some(&origin))?;
+        wait_for_backend_healthy(&state, port, &session, pid)
+    })
+    .await
+    .map_err(|e| format!("Bootstrap worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -207,155 +351,178 @@ async fn get_system_telemetry(state: State<'_, BackendState>) -> Result<serde_js
         let guard = state.running.lock().map_err(|_| "Backend state unavailable")?;
         guard.as_ref().map(|(_, s)| s.clone())
     };
-
-    if let Some(session) = &session {
-        let address = session.base_url.trim_start_matches("http://");
-        if let Ok(addr) = address.parse() {
-            if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-                let request = format!(
-                    "GET /v1/system/telemetry HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
-                    session.token
-                );
-                if stream.write_all(request.as_bytes()).is_ok() {
-                    let mut bytes = Vec::new();
-                    if stream.read_to_end(&mut bytes).is_ok() {
-                        let response = String::from_utf8_lossy(&bytes);
-                        if let Some(body_start) = response.find("\r\n\r\n") {
-                            let body = &response[body_start + 4..];
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
-                                return Ok(val);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(session) = &session {
+            let address = session.base_url.trim_start_matches("http://");
+            if let Ok(addr) = address.parse() {
+                if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    let request = format!(
+                        "GET /v1/system/telemetry HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+                        session.token
+                    );
+                    if stream.write_all(request.as_bytes()).is_ok() {
+                        let mut bytes = Vec::new();
+                        if stream.read_to_end(&mut bytes).is_ok() {
+                            let response = String::from_utf8_lossy(&bytes);
+                            if (response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200"))
+                                && !response.to_ascii_lowercase().contains("transfer-encoding: chunked")
+                            {
+                                if let Some(body_start) = response.find("\r\n\r\n") {
+                                    let body = &response[body_start + 4..];
+                                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+                                        return Ok(val);
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
 
-    #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        let mut gpu_name = "NVIDIA GeForce RTX 4050 Laptop GPU".to_string();
-        let mut vram_total_gb = 6.0;
-        let mut vram_used_gb = 0.0;
-        let mut vram_percent = 0;
-        let mut driver_version = "616.92".to_string();
+        #[cfg(windows)] {
+            use std::os::windows::process::CommandExt;
+            let mut gpu_name = "Integrated / CPU".to_string();
+            let mut gpu_mode = "CPU Mode";
+            let mut vram_total_gb = 0.0;
+            let mut vram_used_gb = 0.0;
+            let mut vram_percent = 0i64;
+            let mut driver_version = String::new();
 
-        if let Ok(output) = std::process::Command::new("nvidia-smi")
-            .args(["--query-gpu=name,memory.total,memory.used,driver_version", "--format=csv,noheader,nounits"])
-            .creation_flags(0x08000000)
-            .output()
-        {
-            let text = String::from_utf8_lossy(&output.stdout);
-            if let Some(line) = text.lines().next() {
-                let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-                if parts.len() >= 4 {
-                    gpu_name = parts[0].to_string();
-                    if let (Ok(total_mb), Ok(used_mb)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
-                        vram_total_gb = (total_mb / 1024.0 * 10.0).round() / 10.0;
-                        vram_used_gb = (used_mb / 1024.0 * 10.0).round() / 10.0;
-                        if total_mb > 0.0 {
-                            vram_percent = ((used_mb / total_mb) * 100.0).round() as i64;
+            if let Ok(output) = std::process::Command::new("nvidia-smi")
+                .args(["--query-gpu=name,memory.total,memory.used,driver_version", "--format=csv,noheader,nounits"])
+                .creation_flags(0x08000000)
+                .output()
+            {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    if let Some(line) = text.lines().next() {
+                        let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+                        if parts.len() >= 4 {
+                            gpu_name = parts[0].to_string();
+                            gpu_mode = "CUDA";
+                            if let (Ok(total_mb), Ok(used_mb)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                                vram_total_gb = (total_mb / 1024.0 * 10.0).round() / 10.0;
+                                vram_used_gb = (used_mb / 1024.0 * 10.0).round() / 10.0;
+                                if total_mb > 0.0 {
+                                    vram_percent = ((used_mb / total_mb) * 100.0).round() as i64;
+                                }
+                            }
+                            driver_version = parts[3].to_string();
                         }
                     }
-                    driver_version = parts[3].to_string();
                 }
             }
+
+            let short_name = gpu_name.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "");
+            let (ram_total, ram_used, ram_pct) = query_system_ram_gb();
+            let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Studio PC".into());
+
+            return Ok(serde_json::json!({
+                "device": {
+                    "manufacturer": "PC Workstation",
+                    "model": host,
+                    "displayName": host
+                },
+                "gpu": {
+                    "name": gpu_name,
+                    "shortName": short_name,
+                    "driverVersion": driver_version,
+                    "cudaVersion": "",
+                    "mode": gpu_mode,
+                    "vramTotalGb": vram_total_gb,
+                    "vramUsedGb": vram_used_gb,
+                    "vramPercent": vram_percent
+                },
+                "ram": {
+                    "totalGb": ram_total,
+                    "usedGb": ram_used,
+                    "percent": ram_pct
+                },
+                "engines": {
+                    "backend": if session.is_some() { "ready" } else { "standby" },
+                    "yolo": "standby",
+                    "ogkalu": "standby",
+                    "inpainter": "standby"
+                }
+            }));
         }
 
-        let short_name = if gpu_name.contains("4050") {
-            "RTX 4050"
-        } else if gpu_name.contains("4060") {
-            "RTX 4060"
-        } else {
-            "RTX GPU"
-        };
-
-        return Ok(serde_json::json!({
-            "device": {
-                "manufacturer": "ASUSTeK COMPUTER INC.",
-                "model": "ROG Strix G614JU_G614JU",
-                "displayName": "ASUS ROG Strix G16 (G614JU)"
-            },
-            "gpu": {
-                "name": gpu_name,
-                "shortName": short_name,
-                "driverVersion": driver_version,
-                "cudaVersion": "12.8",
-                "mode": "CUDA",
-                "vramTotalGb": vram_total_gb,
-                "vramUsedGb": vram_used_gb,
-                "vramPercent": vram_percent
-            },
-            "ram": {
-                "totalGb": 15.6,
-                "usedGb": 10.4,
-                "percent": 66
-            },
-            "engines": {
-                "backend": if session.is_some() { "ready" } else { "standby" },
-                "yolo": "ready",
-                "ogkalu": "ready",
-                "inpainter": "ready"
-            }
-        }));
-    }
-
-    #[cfg(not(windows))]
-    Ok(serde_json::json!({}))
+        #[cfg(not(windows))]
+        Ok(serde_json::json!({}))
+    })
+    .await
+    .map_err(|e| format!("Telemetry worker failed: {e}"))?
 }
 
 #[tauri::command]
-fn reveal_path(path: String) -> Result<bool, String> {
+async fn reveal_path(path: String) -> Result<bool, String> {
     #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        let p = std::path::Path::new(&path);
-        if !p.exists() {
-            return Ok(false);
-        }
-        let mut cmd = std::process::Command::new("explorer");
-        if p.is_file() {
-            cmd.arg(format!("/select,\"{path}\""));
-        } else {
-            cmd.arg(&path);
-        }
-        cmd.creation_flags(0x08000000);
-        let _ = cmd.spawn();
-        Ok(true)
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            let p = std::path::Path::new(&path);
+            if !p.exists() {
+                return Ok(false);
+            }
+            let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let clean = canon.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            if clean.contains('"') || clean.contains('\r') || clean.contains('\n') {
+                return Err("Invalid characters in target path.".into());
+            }
+            let mut cmd = std::process::Command::new("explorer.exe");
+            if p.is_file() {
+                cmd.raw_arg(format!("/select,\"{clean}\""));
+            } else {
+                cmd.arg(&clean);
+            }
+            cmd.creation_flags(0x08000000);
+            let _ = cmd.spawn();
+            Ok(true)
+        })
+        .await
+        .map_err(|e| format!("Reveal failed: {e}"))?
     }
     #[cfg(not(windows))] {
+        let _ = path;
         Ok(false)
     }
 }
 
 #[tauri::command]
-fn pick_export_directory(initial_dir: Option<String>) -> Result<Option<String>, String> {
+async fn pick_export_directory(initial_dir: Option<String>) -> Result<Option<String>, String> {
     #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        let init = initial_dir.unwrap_or_default().replace('\'', "''");
-        let ps_script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
-             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
-             $d.Description = 'Select Publisher Export Destination Folder'; \
-             $d.UseDescriptionForTitle = $true; \
-             $init = '{init}'; \
-             if ($init -and (Test-Path $init)) {{ $d.SelectedPath = $init }}; \
-             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
-        );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Sta", "-Command", &ps_script])
-            .creation_flags(0x08000000)
-            .output()
-            .map_err(|e| format!("Failed to open folder picker: {e}"))?;
-        if !out.status.success() {
-            return Ok(None);
-        }
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(chosen))
-        }
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            let init = initial_dir.unwrap_or_default().replace('\'', "''");
+            let ps_script = format!(
+                "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+                 Add-Type -AssemblyName System.Windows.Forms; \
+                 $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                 $d.Description = 'Select Publisher Export Destination Folder'; \
+                 $d.UseDescriptionForTitle = $true; \
+                 $init = '{init}'; \
+                 if ($init -and (Test-Path -LiteralPath $init)) {{ $d.SelectedPath = $init }}; \
+                 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
+            );
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Sta", "-Command", &ps_script])
+                .creation_flags(0x08000000)
+                .output()
+                .map_err(|e| format!("Failed to open folder picker: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if chosen.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(chosen))
+            }
+        })
+        .await
+        .map_err(|e| format!("Folder picker failed: {e}"))?
     }
     #[cfg(not(windows))] {
         let _ = initial_dir;
@@ -364,55 +531,80 @@ fn pick_export_directory(initial_dir: Option<String>) -> Result<Option<String>, 
 }
 
 #[tauri::command]
-fn open_exported_file(path: String, prefer_krita: bool) -> Result<bool, String> {
+async fn open_exported_file(path: String, prefer_krita: bool) -> Result<bool, String> {
     #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        let p = std::path::Path::new(&path);
-        if !p.exists() {
-            return Ok(false);
-        }
-        if prefer_krita {
-            let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-            if let Ok(pf) = std::env::var("ProgramFiles") {
-                candidates.push(std::path::Path::new(&pf).join("Krita (x64)").join("bin").join("krita.exe"));
-                candidates.push(std::path::Path::new(&pf).join("Krita").join("bin").join("krita.exe"));
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            let p = std::path::Path::new(&path);
+            if !p.is_file() {
+                return Ok(false);
             }
-            if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
-                candidates.push(std::path::Path::new(&pf86).join("Krita").join("bin").join("krita.exe"));
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let allowed = matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "pdf" | "cbz" | "zip" | "epub" | "psd" | "ora" | "kra" | "mangaclean" | "json" | "txt"
+            );
+            if !allowed {
+                return Err(format!("Opening file type '.{ext}' is not permitted."));
             }
-            if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                candidates.push(std::path::Path::new(&local).join("Programs").join("Krita").join("bin").join("krita.exe"));
-            }
-            if let Some(found) = candidates.into_iter().find(|c| c.is_file()) {
-                let _ = std::process::Command::new(found).arg(&path).spawn();
-                return Ok(true);
-            }
-            // Check PATH
-            if let Ok(where_out) = std::process::Command::new("where")
-                .arg("krita")
-                .creation_flags(0x08000000)
-                .output()
-            {
-                if where_out.status.success() {
-                    let first = String::from_utf8_lossy(&where_out.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if !first.is_empty() {
-                        let _ = std::process::Command::new(first).arg(&path).spawn();
-                        return Ok(true);
+            let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let clean = canon.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            if prefer_krita {
+                let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+                if let Ok(pf) = std::env::var("ProgramFiles") {
+                    candidates.push(std::path::Path::new(&pf).join("Krita (x64)").join("bin").join("krita.exe"));
+                    candidates.push(std::path::Path::new(&pf).join("Krita").join("bin").join("krita.exe"));
+                }
+                if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+                    candidates.push(std::path::Path::new(&pf86).join("Krita").join("bin").join("krita.exe"));
+                }
+                if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                    candidates.push(std::path::Path::new(&local).join("Programs").join("Krita").join("bin").join("krita.exe"));
+                }
+                if let Some(found) = candidates.into_iter().find(|c| c.is_file()) {
+                    let _ = std::process::Command::new(found).arg(&clean).spawn();
+                    return Ok(true);
+                }
+                if let Ok(where_out) = std::process::Command::new("where")
+                    .arg("krita")
+                    .creation_flags(0x08000000)
+                    .output()
+                {
+                    if where_out.status.success() {
+                        let first = String::from_utf8_lossy(&where_out.stdout)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if !first.is_empty() {
+                            let _ = std::process::Command::new(first).arg(&clean).spawn();
+                            return Ok(true);
+                        }
                     }
                 }
             }
-        }
-        // OS default handler fallback
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", &path]);
-        cmd.creation_flags(0x08000000);
-        let _ = cmd.spawn();
-        Ok(true)
+            // Direct Win32 ShellExecuteW (no cmd.exe shell interpolation)
+            #[link(name = "shell32")]
+            extern "system" {
+                fn ShellExecuteW(
+                    hwnd: isize,
+                    op: *const u16,
+                    file: *const u16,
+                    params: *const u16,
+                    dir: *const u16,
+                    show_cmd: i32,
+                ) -> isize;
+            }
+            let op_w: Vec<u16> = "open\0".encode_utf16().collect();
+            let file_w: Vec<u16> = format!("{clean}\0").encode_utf16().collect();
+            let rc = unsafe {
+                ShellExecuteW(0, op_w.as_ptr(), file_w.as_ptr(), std::ptr::null(), std::ptr::null(), 1)
+            };
+            Ok(rc > 32)
+        })
+        .await
+        .map_err(|e| format!("Open file failed: {e}"))?
     }
     #[cfg(not(windows))] {
         let _ = (path, prefer_krita);

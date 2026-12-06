@@ -1,32 +1,72 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
   Bold,
+  ChevronLeft,
+  ChevronRight,
   Italic,
-  Scaling,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { Api, Dialogue, DialogueStyle, FontEntry, LayerPatch, TypographyRender } from '../api';
 import { FontBrowser } from './FontBrowser';
 import type { Point } from '../ui/viewport';
 import {
-  autoFitFontSizePatch,
   cardDialogue,
-  computeAutoFitFontSize,
-  evaluateDialogueOverflow,
   manualFontSizePatch,
   type TypographySession,
 } from '../ui/typography';
 import { TextRegionOverlay } from './TextRegionOverlay';
+import {
+  HfColorSwatch,
+  HfDisclosureCard,
+  HfScrubber,
+  HfSegmented,
+  HfToggle,
+  HfToggleSwatch,
+} from './ui/HyperFlowControls';
 
-const STANDARD_MANGA_FONTS = [
-  'CC Wild Words',
-  'Anime Ace',
-  'Komika Axis',
-  'Plus Jakarta Sans',
-  'Arial',
-] as const;
+export interface TypographyPreset {
+  slot: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  patch: Partial<Dialogue>;
+  style: DialogueStyle;
+}
+
+export const TYPOGRAPHY_PRESETS: ReadonlyArray<TypographyPreset> = [
+  {
+    slot: 1,
+    name: 'Dialog',
+    patch: { family: 'Komika Text Kaps', size: 26, weight: 700, minimum_size: 8, padding: 2, color: '#111216', alignment: 'center', auto_fit: true },
+    style: { italic: false, line_height: 0.94, letter_spacing: -0.2, stroke_width: 0, stroke_color: '#FFFFFF' },
+  },
+  {
+    slot: 2,
+    name: 'Shout',
+    patch: { size: 28, weight: 700, minimum_size: 8, color: '#111216', alignment: 'center', auto_fit: true },
+    style: { italic: false, line_height: 0.96, letter_spacing: 0.2, stroke_width: 2.5, stroke_color: '#FFFFFF' },
+  },
+  {
+    slot: 3,
+    name: 'Whisper',
+    patch: { size: 16, weight: 400, minimum_size: 8, color: '#3A3D45', alignment: 'center', auto_fit: true },
+    style: { italic: true, line_height: 1.05, letter_spacing: 0.1, stroke_width: 0, stroke_color: '#FFFFFF' },
+  },
+  {
+    slot: 4,
+    name: 'Narration',
+    patch: { size: 18, weight: 400, minimum_size: 8, color: '#111216', alignment: 'left', auto_fit: true },
+    style: { italic: false, line_height: 1.12, letter_spacing: 0.2, stroke_width: 0, stroke_color: '#FFFFFF' },
+  },
+  {
+    slot: 5,
+    name: 'SFX',
+    patch: { size: 30, weight: 700, minimum_size: 8, color: '#111216', alignment: 'center', auto_fit: false },
+    style: { italic: true, line_height: 1.0, letter_spacing: 0.6, stroke_width: 3.5, stroke_color: '#FFFFFF' },
+  },
+];
 
 export function TypographyOverlay(props: {
   session: TypographySession;
@@ -82,10 +122,11 @@ export function TypographyOverlay(props: {
         italic: Boolean(text.style?.italic),
         color: text.color,
         alignment: text.alignment,
-        lineHeight: text.style?.line_height ?? 1.15,
+        lineHeight: text.style?.line_height ?? 1.18,
         strokeWidth: text.style?.stroke_width ?? 0,
         strokeColor: text.style?.stroke_color ?? '#ffffff',
         padding: text.padding ?? 8,
+        autoFit: Boolean(text.auto_fit),
         useLiveFallback: Boolean(live.drafts[text.id] || live.loading[text.id]),
       },
     }));
@@ -159,16 +200,16 @@ const emptyDialogue: Dialogue = {
   y: 0,
   width: 160,
   height: 80,
-  family: 'Arial',
-  size: 22,
-  weight: 400,
-  minimum_size: 12,
-  color: '#111111',
+  family: 'Komika Text Kaps',
+  size: 26,
+  weight: 700,
+  minimum_size: 8,
+  color: '#111216',
   alignment: 'center',
   visible: true,
   auto_fit: true,
-  padding: 8,
-  style: { line_height: 1.15, stroke_color: '#ffffff', stroke_width: 2 },
+  padding: 2,
+  style: { italic: false, line_height: 0.94, letter_spacing: -0.2, stroke_color: '#FFFFFF', stroke_width: 0 },
 };
 
 export function TypographyControls({
@@ -176,17 +217,20 @@ export function TypographyControls({
   session,
   selected,
   disabled: unavailable,
-  sourceControls,
   bubbleHeader,
-  onApprove,
-  approveDisabled,
-  boxBounds,
-  onExpandBox,
-  expandBusy,
   canDraftEmptyBubble,
   draftAnchorKey,
   onEnsureDialogue,
-  spotBrushControls,
+  activeBadge = '—',
+  onPrevBubble,
+  onNextBubble,
+  allDialogues = [],
+  onSelectDialogue,
+  overflowAlert,
+  advancedOpen: controlledAdvancedOpen,
+  onAdvancedOpenChange,
+  activePresetSlot,
+  onApplyPreset,
 }: {
   api: Api | null;
   session: TypographySession;
@@ -194,7 +238,7 @@ export function TypographyControls({
   disabled: boolean;
   onCreate?: () => void;
   onDelete?: (id: string) => void;
-  sourceControls: React.ReactNode;
+  sourceControls?: React.ReactNode;
   sourceOptions?: React.ReactNode;
   bubbleHeader?: React.ReactNode;
   onApprove?: () => void;
@@ -209,27 +253,36 @@ export function TypographyControls({
     consumeQueuedPatch?: () => Partial<Dialogue> | null,
   ) => Promise<Dialogue | null> | void;
   spotBrushControls?: ReactNode;
+  activeBadge?: string;
+  onPrevBubble?: () => void;
+  onNextBubble?: () => void;
+  allDialogues?: Dialogue[];
+  onSelectDialogue?: (id: string) => void;
+  overflowAlert?: { label: string; onJump: () => void } | null;
+  advancedOpen?: boolean;
+  onAdvancedOpenChange?: (next: boolean) => void;
+  activePresetSlot?: number | null;
+  onApplyPreset?: (slot: 1 | 2 | 3 | 4 | 5) => void;
 }) {
   const live = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [fontError, setFontError] = useState('');
-  const [pendingDraftText, setPendingDraftText] = useState('');
-  const autoFitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [tab, setTab] = useState<'style' | 'layers'>('style');
+  const [internalAdvancedOpen, setInternalAdvancedOpen] = useState(false);
+  const [internalPreset, setInternalPreset] = useState<number>(1);
   const ensuringPromiseRef = useRef<Promise<Dialogue | null> | null>(null);
   const resolvedDialogueRef = useRef<Dialogue | null>(null);
   const queuedPatchRef = useRef<Partial<Dialogue> | null>(null);
   const anchorRef = useRef(draftAnchorKey);
   anchorRef.current = draftAnchorKey;
 
-  useEffect(() => {
-    if (autoFitTimer.current) {
-      clearTimeout(autoFitTimer.current);
-      autoFitTimer.current = null;
-    }
-  }, [selected?.id]);
+  const isAdvancedOpen = controlledAdvancedOpen !== undefined ? controlledAdvancedOpen : internalAdvancedOpen;
+  const setAdvancedOpen = (next: boolean) => {
+    if (onAdvancedOpenChange) onAdvancedOpenChange(next);
+    else setInternalAdvancedOpen(next);
+  };
 
   useEffect(() => {
-    setPendingDraftText('');
     ensuringPromiseRef.current = null;
     resolvedDialogueRef.current = null;
     queuedPatchRef.current = null;
@@ -239,13 +292,8 @@ export function TypographyControls({
     if (selected?.id) {
       ensuringPromiseRef.current = null;
       resolvedDialogueRef.current = null;
-      setPendingDraftText('');
     }
   }, [selected?.id]);
-
-  useEffect(() => () => {
-    if (autoFitTimer.current) clearTimeout(autoFitTimer.current);
-  }, []);
 
   useEffect(() => {
     setFonts([]);
@@ -278,15 +326,37 @@ export function TypographyControls({
   }, [api]);
 
   const catalogWithStandard = useMemo<FontEntry[]>(() => {
-    const existing = new Set(fonts.map(f => f.family.toLowerCase()));
-    const extras: FontEntry[] = STANDARD_MANGA_FONTS.filter(name => !existing.has(name.toLowerCase())).map(name => ({
-      family: name,
-      weights: [400, 700],
-      italicWeights: [400, 700],
-      status: 'Available',
-      sample: 'Sample Dialogue',
-    }));
-    return [...extras, ...fonts];
+    const priorityOrder = [
+      'Komika Text Kaps',
+      'Komika Text Tight',
+      'CCMeanwhile',
+      'Architects Daughter',
+      'Shadows Into Light',
+      'Arial',
+      'Segoe UI',
+    ];
+    if (fonts.length > 0) {
+      return [...fonts].sort((a, b) => {
+        const aAvail = a.status === 'Available' ? 0 : a.status === 'Fallback' ? 1 : 2;
+        const bAvail = b.status === 'Available' ? 0 : b.status === 'Fallback' ? 1 : 2;
+        if (aAvail !== bAvail) return aAvail - bAvail;
+        const aIdx = priorityOrder.indexOf(a.family);
+        const bIdx = priorityOrder.indexOf(b.family);
+        const aRank = aIdx >= 0 ? aIdx : priorityOrder.length;
+        const bRank = bIdx >= 0 ? bIdx : priorityOrder.length;
+        if (aRank !== bRank) return aRank - bRank;
+        return a.family.localeCompare(b.family);
+      });
+    }
+    return [
+      {
+        family: 'Arial',
+        weights: [400, 700],
+        italicWeights: [400, 700],
+        status: 'Available',
+        sample: 'Sample Dialogue',
+      },
+    ];
   }, [fonts]);
 
   const selectedText = selected ? live.drafts[selected.id] ?? selected : null;
@@ -295,15 +365,11 @@ export function TypographyControls({
     : null;
   const effectiveTarget = selectedText ?? resolvedDraft;
   const canDraftNew = Boolean(!selectedText && canDraftEmptyBubble && onEnsureDialogue && !unavailable);
-  const text = effectiveTarget ?? { ...emptyDialogue, text: pendingDraftText };
+  const text = effectiveTarget ?? emptyDialogue;
   const disabled = unavailable || (!selectedText && !canDraftNew) || Boolean(effectiveTarget?.locked);
   const style = text.style ?? {};
-  const boxW = Math.max(8, boxBounds?.[0] ?? text.width);
-  const boxH = Math.max(8, boxBounds?.[1] ?? text.height);
-  const overflowState = effectiveTarget
-    ? evaluateDialogueOverflow(text, boxW, boxH)
-    : { fontSize: text.size, lines: [], isOverflowing: false, totalTextHeight: 0, maxWordWidth: 0 };
-  const lineCount = overflowState.lines.length || (text.text.trim() ? 1 : 0);
+  const liveLayer = effectiveTarget ? live.layers[effectiveTarget.id] : undefined;
+  const displayedSize = Math.round(text.auto_fit && liveLayer?.effectiveSize ? liveLayer.effectiveSize : text.size);
 
   const commit = () => {
     const commitTarget = selectedText ?? resolvedDraft;
@@ -320,13 +386,10 @@ export function TypographyControls({
       return;
     }
     if (!canDraftNew || !onEnsureDialogue) return;
-    if (typeof patch.text === 'string') {
-      setPendingDraftText(patch.text);
-    }
     queuedPatchRef.current = { ...(queuedPatchRef.current ?? {}), ...patch };
     if (ensuringPromiseRef.current) return;
     const startAnchor = anchorRef.current;
-    const initial = { text: typeof patch.text === 'string' ? patch.text : (pendingDraftText || ' '), ...queuedPatchRef.current };
+    const initial = { text: ' ', ...queuedPatchRef.current };
     const createdPromise = Promise.resolve(
       onEnsureDialogue(initial, () => {
         const rest = queuedPatchRef.current;
@@ -342,9 +405,7 @@ export function TypographyControls({
           resolvedDialogueRef.current = created;
           const rest = queuedPatchRef.current;
           queuedPatchRef.current = null;
-          if (rest) {
-            session.edit(created.id, rest);
-          }
+          if (rest) session.edit(created.id, rest);
           void session.flush().catch(() => {});
         } else {
           ensuringPromiseRef.current = null;
@@ -358,131 +419,109 @@ export function TypographyControls({
       });
   };
 
-  const change = (patch: Partial<Dialogue>, immediate = false) => {
-    applyWithAutoCreate(patch, immediate);
-  };
+  const change = (patch: Partial<Dialogue>, immediate = false) => applyWithAutoCreate(patch, immediate);
 
   const changeStyle = (patch: DialogueStyle, immediate = false) => {
     const base = effectiveTarget ? session.getSnapshot().drafts[text.id] ?? text : text;
     applyWithAutoCreate({ style: { ...base.style, ...patch } }, immediate);
   };
 
+  const handlePresetClick = (slot: 1 | 2 | 3 | 4 | 5) => {
+    setInternalPreset(slot);
+    if (onApplyPreset) {
+      onApplyPreset(slot);
+      return;
+    }
+    const preset = TYPOGRAPHY_PRESETS.find(p => p.slot === slot);
+    if (!preset) return;
+    const base = effectiveTarget ? session.getSnapshot().drafts[text.id] ?? text : text;
+    change({ ...preset.patch, style: { ...base.style, ...preset.style } }, true);
+  };
+
   const currentFont = catalogWithStandard.find(font => font.family === text?.family);
-  const supportsBold = Boolean((style.italic ? currentFont?.italicWeights : currentFont?.weights)?.includes(700));
-  const layer = effectiveTarget ? live.layers[effectiveTarget.id] : null;
-  const strokeWidthVal = Number(style.stroke_width ?? 2);
-  const lineHeightVal = Number(style.line_height ?? 1.15);
+  const supportsBold = Boolean((style.italic ? currentFont?.italicWeights : currentFont?.weights)?.some(w => w >= 600));
+  const strokeWidthVal = Number(style.stroke_width ?? 0);
+  const lineHeightVal = Number(style.line_height ?? 1.18);
+  const trackingVal = Number(style.letter_spacing ?? 0);
+  const haloEnabled = strokeWidthVal > 0;
+  const shownPreset = activePresetSlot ?? internalPreset;
 
   return (
-    <div className="typography-properties flex flex-col gap-2.5" data-typography-inspector="true">
-      {/* 1. Selected Bubble / Region Header + OCR Source + Live Translation Editor */}
-      <div className="property-fields flex flex-col gap-1.5">
-        {bubbleHeader}
-        {sourceControls}
-        {(effectiveTarget || canDraftEmptyBubble) && (
-          <div className="translation-field-container">
-            <div className="field-header-row">
-              <label htmlFor="typography-text">Translated / Display Text</label>
-              <span className="char-counter">
-                {text.text.length} chars · {lineCount} ln
-              </span>
-            </div>
-            <textarea
-              id="typography-text"
-              aria-label="Typeset dialogue text"
-              maxLength={4000}
-              value={text.text}
-              disabled={disabled}
-              onChange={event => {
-                const nextText = event.target.value;
-                change({ text: nextText });
-                if (!effectiveTarget) return;
-                if (autoFitTimer.current) {
-                  clearTimeout(autoFitTimer.current);
-                  autoFitTimer.current = null;
-                }
-                const id = effectiveTarget.id;
-                const targetBoxW = boxW;
-                const targetBoxH = boxH;
-                autoFitTimer.current = setTimeout(() => {
-                  autoFitTimer.current = null;
-                  const current = session.getSnapshot().drafts[id] ?? (selected?.id === id ? selected : resolvedDialogueRef.current);
-                  if (!current || !current.auto_fit) return;
-                  const fitted = computeAutoFitFontSize({
-                    text: nextText,
-                    boxWidth: targetBoxW,
-                    boxHeight: targetBoxH,
-                    fontFamily: current.family,
-                    fontWeight: current.weight,
-                    italic: Boolean(current.style?.italic),
-                    lineHeight: current.style?.line_height ?? 1.15,
-                    letterSpacing: current.style?.letter_spacing ?? 0,
-                  });
-                  if (fitted.fontSize !== current.size) {
-                    session.edit(id, autoFitFontSizePatch(current, fitted.fontSize));
-                  }
-                }, 80);
-              }}
-              onBlur={commit}
-              placeholder="Click a cleaned bubble and type translation here…"
-            />
-            {overflowState.isOverflowing && (
-              <div className="overflow-inspector-bar" role="status">
-                <span className="overflow-warning-chip">⚠ Text exceeds bubble bounds</span>
-                {onExpandBox && (
-                  <button
-                    type="button"
-                    className="fit-box-btn"
-                    disabled={disabled || expandBusy}
-                    onClick={() => onExpandBox()}
-                    title="Expand box padding by 15% and refit"
-                  >
-                    {expandBusy ? 'Fitting…' : 'Fit Box to Text'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        {onApprove && (
-          <div className="approve-action">
-            <button
-              type="button"
-              className="approve-button"
-              disabled={approveDisabled || disabled}
-              onClick={onApprove}
-              title="Approve and move to next bubble (Ctrl+Enter)"
-            >
-              ✓ Approve &amp; Next (Ctrl+Enter)
-            </button>
-          </div>
-        )}
+    <div
+      className="typography-properties"
+      data-typography-inspector="true"
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, height: '100%', minHeight: 0 }}
+    >
+      {/* Header: Typography + Mono #03 + ‹ › Stepper */}
+      <div className="hf-inspector-head">
+        <h2 className="hf-inspector-title">Typography</h2>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 11,
+              fontWeight: 500,
+              color: 'var(--text-secondary)',
+              paddingRight: 4,
+            }}
+          >
+            {activeBadge}
+          </span>
+          <button
+            type="button"
+            className="hf-icon-btn"
+            style={{ width: 26, height: 26, minWidth: 26, minHeight: 26 }}
+            disabled={!onPrevBubble}
+            onClick={onPrevBubble}
+            aria-label="Previous bubble"
+            title="Previous bubble (Shift+Tab)"
+          >
+            <ChevronLeft size={14} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className="hf-icon-btn"
+            style={{ width: 26, height: 26, minWidth: 26, minHeight: 26 }}
+            disabled={!onNextBubble}
+            onClick={onNextBubble}
+            aria-label="Next bubble"
+            title="Next bubble (Tab)"
+          >
+            <ChevronRight size={14} strokeWidth={1.5} />
+          </button>
+        </div>
       </div>
 
-      {/* 2. Compact 4-Row Typography Studio */}
-      <div className="property-fields border-t border-[#222633] pt-2.5 flex flex-col gap-2">
-        <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#8A909E]">
-          Typography
-        </div>
-        {fontError && (
-          <p role="alert" className="warning-note m-0">
-            {fontError}
-          </p>
-        )}
-        {!selectedText && !canDraftNew && (
-          <p className="section-note m-0">
-            Click any cleaned bubble to edit text &amp; style live.
-          </p>
-        )}
+      {/* Compact Box Tools (Sort RTL / Reorder / Merge / Split / + / Del) */}
+      {bubbleHeader}
 
-        <div
-          key={selectedText?.id ?? (canDraftNew ? 'drafting-bubble' : 'no-dialogue')}
-          className={`typography-fields${selectedText || canDraftNew ? '' : ' is-disabled'}`}
-          aria-disabled={disabled}
-        >
-          {/* Row 1: Font Family Dropdown + Auto-Fit Icon Toggle */}
-          <div className="type-row-font flex items-center gap-1.5 min-w-0">
-            <div className="flex-1 min-w-0">
+      {/* Neutral Style | Layers Tabs (32px) */}
+      <HfSegmented<'style' | 'layers'>
+        value={tab}
+        ariaLabel="Typography inspector view"
+        options={[
+          { value: 'style', label: 'Style' },
+          { value: 'layers', label: `Layers${allDialogues.length ? ` (${allDialogues.length})` : ''}` },
+        ]}
+        onChange={setTab}
+      />
+
+      {tab === 'style' ? (
+        <>
+          {fontError && (
+            <p role="alert" className="warning-note m-0" style={{ fontSize: 11 }}>
+              {fontError}
+            </p>
+          )}
+
+          {/* Core 6 Style Controls (Fixed position — 0px shift when Advanced opens!) */}
+          <div
+            key={selectedText?.id ?? (canDraftNew ? 'drafting-bubble' : 'no-dialogue')}
+            className="hf-inspector-section"
+            aria-disabled={disabled}
+          >
+            {/* 1. Font */}
+            <div className="hf-font-field">
               <FontBrowser
                 fonts={catalogWithStandard}
                 value={text.family}
@@ -490,170 +529,203 @@ export function TypographyControls({
                 onSelect={family => change({ family }, true)}
               />
             </div>
-            <button
-              type="button"
-              className="type-autofit-btn w-7 h-7 shrink-0 inline-flex items-center justify-center rounded border"
-              aria-label="Auto Fit to Bubble"
-              title="Auto-Fit to Bubble"
-              aria-pressed={text.auto_fit}
-              disabled={disabled}
-              onClick={() => {
-                if (text.auto_fit) {
-                  change({ auto_fit: false }, true);
-                  return;
-                }
-                const fitted = computeAutoFitFontSize({
-                  text: text.text,
-                  boxWidth: boxW,
-                  boxHeight: boxH,
-                  fontFamily: text.family,
-                  fontWeight: text.weight,
-                  italic: Boolean(text.style?.italic),
-                  lineHeight: lineHeightVal,
-                  letterSpacing: text.style?.letter_spacing ?? 0,
-                });
-                change(autoFitFontSizePatch(text, fitted.fontSize), true);
-              }}
-            >
-              <Scaling size={14} aria-hidden="true" />
-            </button>
-          </div>
 
-          {/* Row 2: Font Size Slider (px) */}
-          <div className="type-row-size flex items-center gap-2 min-w-0">
-            <span className="text-[11px] text-[#9CA3AF] shrink-0">Size</span>
-            <input
-              type="range"
-              aria-label="Font size slider"
-              min={10}
-              max={64}
-              step={1}
-              disabled={disabled}
-              value={Math.max(10, Math.min(64, Math.round(text.size)))}
-              onChange={event => change(manualFontSizePatch(text, Number(event.target.value)))}
-              onPointerUp={commit}
-              onBlur={commit}
-              className="flex-1 min-w-0 accent-[#E11D48] h-1.5"
-            />
-            <span className="text-[11px] font-mono text-[#D0D5DD] tabular-nums shrink-0 w-9 text-right">
-              {Math.round(text.size)}px
-            </span>
-          </div>
-
-          {/* Row 3: Style (B, I) & Alignment (Left, Center, Right) */}
-          <div className="type-row-style flex items-center justify-between gap-2 min-w-0">
-            <div className="type-quick-actions flex items-center gap-1" role="group" aria-label="Text emphasis">
-              <button
-                type="button"
-                aria-label="Bold text"
-                aria-pressed={text.weight >= 600}
-                disabled={disabled || (!supportsBold && text.weight < 600)}
-                title={supportsBold ? 'Bold' : 'Bold not available for this font'}
-                onClick={() => change({ weight: text.weight >= 600 ? 400 : 700 }, true)}
-              >
-                <Bold size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Italic text"
-                aria-pressed={Boolean(style.italic)}
-                disabled={disabled}
-                title="Italic"
-                onClick={() => changeStyle({ italic: !style.italic }, true)}
-              >
-                <Italic size={13} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="type-quick-actions flex items-center gap-1" role="group" aria-label="Text alignment">
-              {([
-                ['left', 'Align left', AlignLeft],
-                ['center', 'Align center', AlignCenter],
-                ['right', 'Align right', AlignRight],
-              ] as const).map(([alignment, label, Icon]) => (
+            {/* 2. Presets 1–5 (Alt+1..5) */}
+            <div className="hf-preset-bar" role="group" aria-label="Typography presets">
+              {TYPOGRAPHY_PRESETS.map(p => (
                 <button
-                  key={alignment}
+                  key={p.slot}
                   type="button"
                   disabled={disabled}
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={text.alignment === alignment}
-                  onClick={() => change({ alignment }, true)}
+                  className={`hf-preset-btn ${shownPreset === p.slot ? 'is-active' : ''}`}
+                  title={`Preset ${p.slot}: ${p.name} (Alt+${p.slot})`}
+                  aria-pressed={shownPreset === p.slot}
+                  onClick={() => handlePresetClick(p.slot)}
                 >
-                  <Icon size={13} aria-hidden="true" />
+                  {p.slot}
                 </button>
               ))}
             </div>
+
+            {/* 3. Size Scrubber (32px, neutral) */}
+            <HfScrubber
+              label="Size"
+              value={displayedSize}
+              min={8}
+              max={72}
+              step={1}
+              unit="px"
+              disabled={disabled}
+              onChange={val => change(manualFontSizePatch(text, val))}
+              onCommit={commit}
+            />
+
+            {/* 4. Leading Scrubber (32px, neutral) */}
+            <HfScrubber
+              label="Leading"
+              value={lineHeightVal}
+              min={0.85}
+              max={2.0}
+              step={0.02}
+              formatValue={v => v.toFixed(2)}
+              disabled={disabled}
+              onChange={val => changeStyle({ line_height: val })}
+              onCommit={commit}
+            />
+
+            {/* 5. Alignment (3-segment neutral) */}
+            <HfSegmented<'left' | 'center' | 'right'>
+              value={text.alignment}
+              ariaLabel="Text alignment"
+              disabled={disabled}
+              options={[
+                { value: 'left', label: <AlignLeft size={15} strokeWidth={1.5} aria-hidden="true" />, title: 'Align left' },
+                { value: 'center', label: <AlignCenter size={15} strokeWidth={1.5} aria-hidden="true" />, title: 'Align center' },
+                { value: 'right', label: <AlignRight size={15} strokeWidth={1.5} aria-hidden="true" />, title: 'Align right' },
+              ]}
+              onChange={alignment => change({ alignment }, true)}
+            />
+
+            {/* 6. Auto-Fit inside bubble (Neutral toggle ON/OFF) */}
+            <HfToggle
+              label="Auto-Fit inside bubble"
+              checked={Boolean(text.auto_fit)}
+              disabled={disabled}
+              onChange={checked => {
+                if (!checked) {
+                  change({ auto_fit: false }, true);
+                  return;
+                }
+                const targetSize = Math.max(text.size, 26);
+                change({ auto_fit: true, size: targetSize, minimum_size: Math.min(text.minimum_size, 8) }, true);
+              }}
+            />
           </div>
 
-          {/* Row 4: Color & Outline (Fill Dot, Stroke Dot, Stroke Width Slider) */}
-          <div className="type-row-color flex items-center gap-2 min-w-0">
-            <label
-              className="color-dot-control shrink-0"
-              title="Fill Color"
-              style={{ background: text.color }}
+          {/* Inline Downward Advanced Card (03 closed ↔ 03b open, NO X, NO shadow) */}
+          <div className="hf-inspector-scroll">
+            <HfDisclosureCard
+              title="Advanced"
+              icon={<SlidersHorizontal size={15} strokeWidth={1.5} />}
+              open={isAdvancedOpen}
+              onToggle={() => setAdvancedOpen(!isAdvancedOpen)}
             >
-              <input
-                type="color"
-                aria-label="Typography text color"
+              <span className="hf-group-caption">Teks</span>
+              <HfColorSwatch
+                label="Text color"
                 value={text.color}
                 disabled={disabled}
-                onChange={event => change({ color: event.target.value })}
-                onBlur={commit}
-                className="color-dot-input"
+                onChange={hex => change({ color: hex })}
+                onCommit={commit}
               />
-            </label>
-            <label
-              className="color-dot-control shrink-0"
-              title="Outline Color"
-              style={{ background: style.stroke_color ?? '#ffffff' }}
-            >
-              <input
-                type="color"
-                aria-label="Typography stroke color"
-                value={style.stroke_color ?? '#ffffff'}
-                disabled={disabled}
-                onChange={event => changeStyle({ stroke_color: event.target.value })}
-                onBlur={commit}
-                className="color-dot-input"
-              />
-            </label>
-            <input
-              type="range"
-              aria-label="Stroke width slider"
-              title="Outline width (px)"
-              min={0}
-              max={8}
-              step={0.5}
-              disabled={disabled}
-              value={Math.max(0, Math.min(8, strokeWidthVal))}
-              onChange={event => changeStyle({ stroke_width: Number(event.target.value) })}
-              onPointerUp={commit}
-              onBlur={commit}
-              className="flex-1 min-w-0 accent-[#E11D48] h-1.5"
-            />
-            <span className="text-[11px] font-mono text-[#D0D5DD] tabular-nums shrink-0 w-7 text-right">
-              {strokeWidthVal}px
-            </span>
-          </div>
 
-          {live.loading[text.id] && <p role="status" className="text-[11px] text-[#8A909E] m-0">Rendering text…</p>}
-          {layer && (
-            <p className="section-note m-0">
-              {layer.resolvedFamily} · {layer.resolvedWeight} · {layer.effectiveSize}px
-            </p>
-          )}
-          {live.errors[text.id] && (
-            <p role="alert" className="warning-note m-0">
-              {live.errors[text.id]}
-            </p>
+              <div className="hf-style-inline-pair">
+                <span className="hf-section-label">Gaya huruf</span>
+                <div className="hf-style-inline-btns" role="group" aria-label="Text emphasis">
+                  <button
+                    type="button"
+                    aria-label="Bold text"
+                    aria-pressed={text.weight >= 600}
+                    disabled={disabled || (!supportsBold && text.weight < 600)}
+                    title={supportsBold ? 'Bold' : 'Bold not available for this font'}
+                    className={`hf-mini-toggle-btn ${text.weight >= 600 ? 'is-active' : ''}`}
+                    onClick={() => change({ weight: text.weight >= 600 ? 400 : 700 }, true)}
+                  >
+                    <Bold size={13} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Italic text"
+                    aria-pressed={Boolean(style.italic)}
+                    disabled={disabled}
+                    title="Italic"
+                    className={`hf-mini-toggle-btn ${style.italic ? 'is-active' : ''}`}
+                    onClick={() => changeStyle({ italic: !style.italic }, true)}
+                  >
+                    <Italic size={13} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <HfScrubber
+                label="Tracking"
+                value={trackingVal}
+                min={-2}
+                max={8}
+                step={0.2}
+                formatValue={v => `${v > 0 ? '+' : ''}${v.toFixed(1)} px`}
+                disabled={disabled}
+                onChange={val => changeStyle({ letter_spacing: val })}
+                onCommit={commit}
+              />
+
+              <span className="hf-group-caption" style={{ marginTop: 4 }}>Outline &amp; Halo</span>
+              <HfScrubber
+                label="Stroke width"
+                value={strokeWidthVal}
+                min={0}
+                max={8}
+                step={0.5}
+                formatValue={v => `${v.toFixed(1)} px`}
+                disabled={disabled}
+                onChange={val => changeStyle({ stroke_width: val })}
+                onCommit={commit}
+              />
+
+              <HfColorSwatch
+                label="Stroke color"
+                value={style.stroke_color ?? '#FFFFFF'}
+                disabled={disabled}
+                onChange={hex => changeStyle({ stroke_color: hex })}
+                onCommit={commit}
+              />
+
+              <HfToggleSwatch
+                label="Halo"
+                value={style.stroke_color ?? '#FFFFFF'}
+                checked={haloEnabled}
+                disabled={disabled}
+                onColorChange={hex => changeStyle({ stroke_color: hex })}
+                onColorCommit={commit}
+                onToggle={next => changeStyle({ stroke_width: next ? Math.max(2.5, strokeWidthVal || 2.5) : 0 }, true)}
+              />
+            </HfDisclosureCard>
+
+            {live.errors[text.id] && (
+              <p role="alert" className="warning-note m-0" style={{ fontSize: 11 }}>
+                {live.errors[text.id]}
+              </p>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="hf-inspector-scroll">
+          {allDialogues.length > 0 ? (
+            <TypographyLayerList
+              session={session}
+              dialogues={allDialogues}
+              selected={selected?.id ?? null}
+              disabled={unavailable}
+              onSelect={id => onSelectDialogue?.(id)}
+            />
+          ) : (
+            <div style={{ padding: '20px 8px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+              No text layers on this page yet.
+            </div>
           )}
         </div>
-      </div>
+      )}
 
-      {/* 3. Spot Brush / Re-Clean Selected Bubble */}
-      {spotBrushControls && (
-        <div className="property-fields border-t border-[#222633] pt-2.5 flex flex-col gap-1.5">
-          {spotBrushControls}
+      {/* Pinned Overflow Row at bottom of Inspector (Always visible when overflow exists) */}
+      {overflowAlert && (
+        <div className="hf-overflow-pinned" role="status">
+          <span className="hf-overflow-pinned-left">
+            <AlertTriangle size={15} strokeWidth={1.75} style={{ flex: 'none' }} aria-hidden="true" />
+            <span className="truncate">{overflowAlert.label} overflow</span>
+          </span>
+          <button type="button" className="hf-overflow-jump" onClick={overflowAlert.onJump}>
+            Lompat ke {overflowAlert.label}
+          </button>
         </div>
       )}
     </div>
@@ -682,7 +754,7 @@ export function TypographyLayerList({
       {ordered.map((saved, row) => {
         const text = live.drafts[saved.id] ?? saved;
         const index = onLayer ? dialogues.length - 1 - row : row;
-        const label = `Dialogue ${index + 1}`;
+        const label = `#${String(index + 1).padStart(2, '0')}`;
         return (
           <div key={text.id} className={selected === text.id ? 'selected' : ''}>
             <input
@@ -699,12 +771,13 @@ export function TypographyLayerList({
                 }
               }}
             />
-            <button onClick={() => onSelect(text.id)}>
-              {label} · {text.text || 'empty text'}
+            <button type="button" onClick={() => onSelect(text.id)}>
+              {label} · {text.text || 'Empty layer'}
             </button>
             {onLayer && (
               <div className="layer-order-actions">
                 <button
+                  type="button"
                   aria-label={`${text.locked ? 'Unlock' : 'Lock'} ${label}`}
                   aria-pressed={Boolean(text.locked)}
                   disabled={disabled}
@@ -713,6 +786,7 @@ export function TypographyLayerList({
                   {text.locked ? 'Unlock' : 'Lock'}
                 </button>
                 <button
+                  type="button"
                   aria-label={`Bring ${label} forward`}
                   disabled={disabled || text.locked || row === 0}
                   onClick={() => onLayer(text.id, { move: 'up' })}
@@ -720,6 +794,7 @@ export function TypographyLayerList({
                   ↑
                 </button>
                 <button
+                  type="button"
                   aria-label={`Send ${label} backward`}
                   disabled={disabled || text.locked || row === ordered.length - 1}
                   onClick={() => onLayer(text.id, { move: 'down' })}
@@ -799,11 +874,11 @@ export function TypographyCardControls({
   };
   return (
     <div className="bubble-style-footer" title={reason} data-card-dialogue={text?.id}>
-      <button disabled={unavailable || text!.size <= 8} aria-label={`Decrease font size for candidate ${bubbleId}`} onClick={() => change(-1)}>
+      <button type="button" disabled={unavailable || text!.size <= 8} aria-label={`Decrease font size for candidate ${bubbleId}`} onClick={() => change(-1)}>
         −
       </button>
       <span aria-live="polite">{text ? `${text.size} px${text.auto_fit ? ` · Fit ${pending || !layer ? '…' : layer.effectiveSize + ' px'}` : ''}` : '— px'}</span>
-      <button disabled={unavailable || text!.size >= 144} aria-label={`Increase font size for candidate ${bubbleId}`} onClick={() => change(1)}>
+      <button type="button" disabled={unavailable || text!.size >= 144} aria-label={`Increase font size for candidate ${bubbleId}`} onClick={() => change(1)}>
         +
       </button>
       {text && error && <span role="alert">Preview failed</span>}

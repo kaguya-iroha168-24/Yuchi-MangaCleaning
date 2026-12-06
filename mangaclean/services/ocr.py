@@ -9,6 +9,9 @@ from typing import Protocol
 from uuid import uuid4
 
 import cv2
+import numpy as np
+
+from mangaclean.services.ppocr_v4_en import close_ppocr_v4_en, recognize_ppocr_v4_en
 
 ROOT=Path(__file__).resolve().parents[2]
 RUNTIME_IDLE_SECONDS=300
@@ -28,8 +31,175 @@ class OCRProvider(Protocol):
     def recognize(self,crop,config,cancel): ...
 
 
+def _resolve_portable_path(raw: str, env_var: str, relative_fallbacks: tuple[Path, ...] = ()) -> str:
+    env_val = os.environ.get(env_var, '').strip()
+    if env_val:
+        p = Path(env_val)
+        return str(p if p.is_absolute() else (ROOT / p))
+    if raw:
+        p = Path(raw)
+        candidate = p if p.is_absolute() else (ROOT / p)
+        if candidate.exists():
+            return str(candidate)
+    for fb in relative_fallbacks:
+        if fb.exists():
+            return str(fb)
+    return raw
+
+
 def ocr_config():
-    return json.loads((ROOT/'configs/ocr.json').read_text(encoding='utf-8'))
+    cfg = json.loads((ROOT/'configs/ocr.json').read_text(encoding='utf-8'))
+    cfg['python'] = _resolve_portable_path(
+        cfg.get('python', ''),
+        'YUCHI_OCR_PYTHON',
+        (ROOT.parent / 'python/python.exe', ROOT / '.venv-ocr/Scripts/python.exe', ROOT / '.venv-standalone/Scripts/python.exe'),
+    )
+    cfg['model_directory'] = _resolve_portable_path(
+        cfg.get('model_directory', ''),
+        'YUCHI_OCR_MODEL_DIR',
+        (ROOT / 'models/manga-ocr-base', ROOT / 'models/MangaOCR/manga-ocr-base'),
+    )
+    cfg['ppocr_model_directory'] = _resolve_portable_path(
+        cfg.get('ppocr_model_directory', ''),
+        'YUCHI_PPOCR_MODEL_DIR',
+        (ROOT / 'models/ppocr_v4_en',),
+    )
+    return cfg
+
+
+def is_dark_bubble(gray: np.ndarray) -> bool:
+    """Detect dark bubbles (light text on dark background) before border cleaning & padding."""
+    if gray.size == 0:
+        return False
+    h, w = gray.shape[:2]
+    ring = max(1, min(3, min(h, w) // 8))
+    border_pixels = np.concatenate([
+        gray[:ring, :].ravel(),
+        gray[-ring:, :].ravel(),
+        gray[:, :ring].ravel(),
+        gray[:, -ring:].ravel(),
+    ])
+    border_median = float(np.median(border_pixels))
+    overall_median = float(np.median(gray))
+    p92 = float(np.percentile(gray, 92))
+    p10 = float(np.percentile(gray, 10))
+    dark_ratio = float(np.mean(gray < 110))
+    has_light_ink = p92 >= 155.0 and (p92 - p10) >= 65.0
+    if not has_light_ink:
+        return False
+    return (border_median < 100.0 and overall_median < 110.0) or dark_ratio >= 0.60
+
+
+def clean_bubble_border_safe(bgr: np.ndarray) -> np.ndarray:
+    """Whiten border-connected bubble frame arcs without clipping compact letters touching the box edge."""
+    h, w = bgr.shape[:2]
+    if h < 12 or w < 12:
+        return bgr.copy()
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    dark = (gray < 155).astype(np.uint8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    if num_labels <= 1:
+        return bgr.copy()
+
+    remove_mask = np.zeros((h, w), dtype=np.uint8)
+    max_dim = float(max(h, w))
+
+    for label in range(1, num_labels):
+        x = int(stats[label, cv2.CC_STAT_LEFT])
+        y = int(stats[label, cv2.CC_STAT_TOP])
+        cw = int(stats[label, cv2.CC_STAT_WIDTH])
+        ch = int(stats[label, cv2.CC_STAT_HEIGHT])
+        area = int(stats[label, cv2.CC_STAT_AREA])
+
+        touches_border = (x == 0) or (y == 0) or (x + cw >= w) or (y + ch >= h)
+        if not touches_border:
+            continue
+
+        # 1) Long perimeter frame spanning >= 62% of crop width or height
+        spans_side = (cw >= 0.62 * w) or (ch >= 0.62 * h)
+        # 2) Thin 1-3px sliced border sliver flush against the crop edge (never a real letter)
+        thin_edge_sliver = (
+            (cw <= 3 and ch >= 10 and (x == 0 or x + cw >= w))
+            or (ch <= 3 and cw >= 10 and (y == 0 or y + ch >= h))
+        )
+        # 3) Curved bubble corner arc hugging the edge: large span but hollow bounding box
+        fill_ratio = area / float(max(1, cw * ch))
+        corner_arc = (
+            max(cw, ch) >= 0.42 * max_dim
+            and fill_ratio < 0.34
+            and ((x == 0 and y == 0) or (x + cw >= w and y == 0) or (x == 0 and y + ch >= h) or (x + cw >= w and y + ch >= h))
+        )
+
+        if spans_side or thin_edge_sliver or corner_arc:
+            remove_mask[labels == label] = 255
+
+    if not np.any(remove_mask):
+        return bgr.copy()
+
+    # Softly include 1px anti-aliased fringe of removed frame pixels only
+    out = bgr.copy()
+    fringe = cv2.dilate(remove_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
+    whiten = (remove_mask > 0) | ((fringe > 0) & (gray < 215) & (gray >= 155))
+    out[whiten] = (255, 255, 255)
+    return out
+
+
+def preprocess_ocr_crop(
+    crop: np.ndarray,
+    *,
+    pad: int = 14,
+    min_short_side: int = 64,
+    clean_border: bool = True,
+) -> tuple[np.ndarray, dict]:
+    """Auto-invert dark bubbles, safely clean border frames, upscale tiny crops, and add white padding."""
+    work = crop.copy()
+    if work.ndim == 2:
+        work = cv2.cvtColor(work, cv2.COLOR_GRAY2BGR)
+    elif work.shape[2] == 4:
+        work = cv2.cvtColor(work, cv2.COLOR_BGRA2BGR)
+
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
+    inverted = is_dark_bubble(gray)
+    if inverted:
+        work = 255 - work
+
+    if clean_border:
+        work = clean_bubble_border_safe(work)
+
+    h, w = work.shape[:2]
+    scale = 1.0
+    if min(h, w) < min_short_side or max(h, w) < 160:
+        scale = min(2.0, 2000.0 / float(max(1, max(h, w))))
+        if scale > 1.05:
+            work = cv2.resize(
+                work,
+                (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                interpolation=cv2.INTER_CUBIC,
+            )
+
+    if pad > 0:
+        work = cv2.copyMakeBorder(work, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+    return work, {'inverted': inverted, 'scale': round(scale, 2), 'pad': pad}
+
+
+def normalize_ocr_text(text: str) -> str:
+    """Normalize line-break hyphenations and fullwidth ellipsis/punctuation for clean Latin/English OCR output."""
+    if not text:
+        return ''
+    cleaned = text.replace('\r\n', '\n').replace('\r', '\n').strip()
+    # Rejoin broken words across line breaks (e.g. "CIVILI-\nZATION" -> "CIVILIZATION")
+    cleaned = re.sub(r'([A-Za-z]{2,})-\s*\n\s*([A-Za-z]{2,})', r'\1\2', cleaned)
+    # Collapse remaining line breaks into spaces for dialogue flow
+    lines = [line.strip() for line in cleaned.split('\n') if line.strip()]
+    joined = ' '.join(lines)
+    # Normalize fullwidth ellipsis dots when text has no Japanese/CJK characters
+    has_cjk = bool(re.search(r'[\u3040-\u30ff\u3400-\u9fff]', joined))
+    if not has_cjk:
+        joined = joined.replace('．', '.').replace('…', '...').replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"')
+        joined = re.sub(r'\s+([.,!?;:])', r'\1', joined)
+    joined = re.sub(r'\s{2,}', ' ', joined).strip()
+    return joined
 
 
 def crop_region(source,rect):
@@ -81,6 +251,7 @@ class _Runtime:
 def close_ocr(wait=True):
     if not wait:
         Thread(target=close_ocr,daemon=True).start();return
+    close_ppocr_v4_en()
     with _runtime_lock:
         for serve_flag in tuple(_runtimes):
             _runtimes.pop(serve_flag).close()
@@ -132,7 +303,7 @@ class MangaOCRProvider:
         for key,name in {'TEMP':'tmp','TMP':'tmp','HF_HOME':'huggingface','MPLCONFIGDIR':'mpl','TORCH_HOME':'torch',
             'XDG_CACHE_HOME':'cache','CUDA_CACHE_PATH':'cuda','TRITON_CACHE_DIR':'triton','TORCHINDUCTOR_CACHE_DIR':'inductor'}.items():
             folder=cache/name;folder.mkdir(exist_ok=True);env[key]=str(folder)
-        env.update(PYTHONDONTWRITEBYTECODE='1',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',HF_HUB_DISABLE_TELEMETRY='1',PYTHONIOENCODING='utf-8',TOKENIZERS_PARALLELISM='false')
+        env.update(PYTHONDONTWRITEBYTECODE='1',PYTHONPATH='',PYTHONHOME='',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',HF_HUB_DISABLE_TELEMETRY='1',PYTHONIOENCODING='utf-8',TOKENIZERS_PARALLELISM='false')
         with tempfile.TemporaryDirectory(prefix='request-',dir=cache)as temp:
             folder=Path(temp);image=folder/'crop.png';result=folder/'result.json';request=folder/'request.json'
             ok,encoded=cv2.imencode('.png',crop)
@@ -155,7 +326,7 @@ class MangaOCRProvider:
                             # Windows can briefly expose the renamed file before it can be opened.
                             pass
                     elif process.poll() is not None:
-                        raise OCRUnavailable('OCR worker failed: '+log_path.read_text(encoding='utf-8')[-5000:])
+                        raise OCRUnavailable('OCR worker failed: '+log_path.read_text(encoding='utf-8',errors='replace')[-5000:])
                     if time.monotonic()>=next_log:
                         next_log=time.monotonic()+.3
                         with log_path.open(encoding='utf-8',errors='replace')as log:log.seek(log_offset);lines=log.read().splitlines()
@@ -169,6 +340,31 @@ class MangaOCRProvider:
                 return dict(response['result'],log_path=str(log_path))
 
 
+class PPOCRv4EnglishProvider:
+    """In-process PP-OCRv4 English (det + rec) via ONNX Runtime."""
+
+    def recognize(self, crop, config, cancel, on_progress=None):
+        if cancel.is_set():
+            raise OCRCancelled('OCR cancelled before PP-OCRv4 English recognition.')
+        model_dir = Path(config.get('ppocr_model_directory') or (ROOT / 'models/ppocr_v4_en'))
+        if not (model_dir / 'ch_PP-OCRv4_det_infer.onnx').is_file() or not (model_dir / 'en_PP-OCRv4_rec_infer.onnx').is_file():
+            raise OCRUnavailable('PP-OCRv4 English ONNX models are not installed.')
+        if on_progress:
+            on_progress('Recognizing English text offline (PP-OCRv4 ONNX)...')
+        prepared, prep_meta = preprocess_ocr_crop(crop, pad=14, min_short_side=64, clean_border=True)
+        if cancel.is_set():
+            raise OCRCancelled('OCR cancelled during preprocessing.')
+        raw_res = recognize_ppocr_v4_en(prepared, model_dir)
+        normalized = normalize_ocr_text(raw_res.get('text', ''))
+        return dict(
+            raw_res,
+            text=normalized,
+            raw_text=raw_res.get('text', ''),
+            source_crop_size=[crop.shape[1], crop.shape[0]],
+            preprocess=prep_meta,
+        )
+
+
 class WindowsOCRProvider(MangaOCRProvider):
     script=ROOT/'scripts/windows_ocr.ps1'
     serve_flag='-Serve'
@@ -178,17 +374,24 @@ class WindowsOCRProvider(MangaOCRProvider):
         if config['device']!='cpu':raise ValueError('English Windows OCR uses CPU.')
         python=Path(os.environ.get('WINDIR',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
         if not python.is_file():raise OCRUnavailable('Windows OCR host is unavailable. No installation was attempted.')
-        return [str(python),'-NoProfile','-NonInteractive','-File',str(self.script)]
+        return [str(python),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(self.script)]
 
     def recognize(self,crop,config,cancel,on_progress=None):
         started=time.monotonic()
-        # Scale recognition copies only; page pixels, mask and export resolution stay native.
-        scale=max(1,min(3,2000//max(crop.shape[:2])))
-        prepared=cv2.resize(crop,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else crop
+        prepared_clean, prep_meta = preprocess_ocr_crop(crop, pad=14, min_short_side=64, clean_border=True)
+        # Scale recognition copies only; keep within Windows OcrEngine.MaxImageDimension (2600px).
+        max_dim=max(prepared_clean.shape[:2])
+        if max_dim>2500:
+            scale=2500.0/max_dim
+            prepared=cv2.resize(prepared_clean,(max(1,int(round(prepared_clean.shape[1]*scale))),max(1,int(round(prepared_clean.shape[0]*scale)))),interpolation=cv2.INTER_AREA)
+        else:
+            scale=max(1,min(3,2000//max(1,max_dim)))
+            prepared=cv2.resize(prepared_clean,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else prepared_clean
         config=dict(config,timeout_seconds=min(config['timeout_seconds'],30))
         if on_progress:on_progress('preparing English crop; Windows OCR CPU')
         result=super().recognize(prepared,config,cancel,on_progress)
-        return dict(result,source_crop_size=[crop.shape[1],crop.shape[0]],recognition_scale=scale,request_duration_s=time.monotonic()-started)
+        normalized = normalize_ocr_text(result.get('text', ''))
+        return dict(result,text=normalized,source_crop_size=[crop.shape[1],crop.shape[0]],recognition_scale=scale,preprocess=prep_meta,request_duration_s=time.monotonic()-started)
 
 
 class AutoOCRProvider:
@@ -198,17 +401,24 @@ class AutoOCRProvider:
         def progress(_stage):
             if on_progress:on_progress('Recognizing source text offline…')
         if on_progress:on_progress('Preparing automatic text recognition…')
+        light_engine='ppocr_v4_en'
         try:
-            light=WindowsOCRProvider().recognize(crop,dict(config,device='cpu'),cancel,progress)
-        except OCRUnavailable as failure:
-            error=str(failure).splitlines()[0][:500]
+            light=PPOCRv4EnglishProvider().recognize(crop,dict(config,device='cpu'),cancel,progress)
+        except OCRUnavailable:
+            light_engine='windows_ocr'
+            try:
+                light=WindowsOCRProvider().recognize(crop,dict(config,device='cpu'),cancel,progress)
+            except OCRUnavailable as failure:
+                err_lines=str(failure).splitlines()
+                error=(err_lines[0] if err_lines else str(failure))[:500]
         if cancel.is_set():raise OCRCancelled('OCR cancelled before language fallback.')
-        # This is a routing heuristic, never a confidence score or an accepted transcription.
-        probe=unicodedata.normalize('NFKC',light.get('text',''))
+        # Routing heuristic: accept plausible Latin English or clean punctuation/ellipsis without falling back to Manga OCR.
+        probe=unicodedata.normalize('NFKC',light.get('text','')).strip()
         letters=sum(c.isalpha() for c in probe)
         latin=sum(c.isascii() and c.isalpha() for c in probe)
-        readable=bool(re.search(r'[A-Za-z]{3,}',probe)) and latin/max(1,letters)>=.8
-        routing=dict(mode='auto',requires_review=True,lightweight_text=light.get('text',''),
+        pure_punct = bool(probe) and bool(re.fullmatch(r'(?:\.{2,}|…+|[!?]{1,3})', probe)) and (light.get('confidence') is None or float(light.get('confidence') or 0) >= 0.50)
+        readable=(bool(re.search(r'[A-Za-z]{2,}',probe)) and letters>=2 and latin/max(1,letters)>=.8) or pure_punct
+        routing=dict(mode='auto',requires_review=True,lightweight_engine=light_engine,lightweight_text=light.get('text',''),
                      lightweight_error=error,reason='plausible_latin_proposal' if readable else 'empty_or_ambiguous_lightweight_proposal')
         if readable:result=light
         else:
@@ -219,7 +429,7 @@ class AutoOCRProvider:
         return dict(result,routing=routing,request_duration_s=time.monotonic()-started)
 
 
-PROVIDERS={'manga_ocr':MangaOCRProvider,'windows_ocr':WindowsOCRProvider,'auto':AutoOCRProvider}
+PROVIDERS={'manga_ocr':MangaOCRProvider,'ppocr_v4_en':PPOCRv4EnglishProvider,'windows_ocr':WindowsOCRProvider,'auto':AutoOCRProvider}
 
 
 def recognize(crop,config,cancel,on_progress=None):

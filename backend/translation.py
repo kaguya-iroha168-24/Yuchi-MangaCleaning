@@ -20,15 +20,17 @@ from pydantic import BaseModel
 import cv2
 
 from backend.workflow import bubble_text_rect
-from mangaclean.core.dialogue import manga_lettering
+from mangaclean.core.dialogue import manga_lettering, speech_lettering
 from mangaclean.core.region_graph import MAX_REGIONS
 from mangaclean.services.text_regions import TEXT_DETECTION_ORIGIN, split_dialogue_columns, text_layout_rect
 
 DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 _COMPACT_JSON_SEPARATORS = (',', ':')
 _MAX_CROP_DIM = 512
+_MAX_PAGE_CONTEXT_DIM = 768
 _TEXT_BATCH_SIZE = 32
-_CROP_BATCH_SIZE = 8
+_CROP_BATCH_SIZE = 20
+_CONTEXT_HISTORY_LIMIT = 16
 _NON_LEXICAL_RE = re.compile(r'^[\s\.\…\!\?\-\—\–\―\~\・\。\、\「\」\『\』\(\)\[\]！？]+$')
 _TRANSLATION_CACHE_MAX = 2048
 _TRANSLATION_CACHE: OrderedDict[tuple[str, str, str, str], str] = OrderedDict()
@@ -39,6 +41,57 @@ def _compact_source_text(text: str, max_chars: int = 1200) -> str:
     cleaned = re.sub(r'[ \t]+', ' ', text.strip())
     cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
     return cleaned[:max_chars] if len(cleaned) > max_chars else cleaned
+
+
+def _format_context_block(context: list[tuple[str, str]] | None) -> str:
+    """Format rolling source=>translation pairs to preserve consistency across batches/pages."""
+    if not context:
+        return ''
+    lines: list[str] = []
+    for src, tx in context[-_CONTEXT_HISTORY_LIMIT:]:
+        clean_src = _compact_source_text(str(src or ''), 120)
+        clean_tx = _compact_source_text(str(tx or ''), 120)
+        if clean_src and clean_tx:
+            lines.append(f'- {json.dumps(clean_src, ensure_ascii=False)} => {json.dumps(clean_tx, ensure_ascii=False)}')
+    if not lines:
+        return ''
+    return (
+        'PREVIOUS DIALOGUE CONTEXT (keep pronouns, character gender, names & recurring terms strictly consistent with these lines; do NOT re-output them):\n'
+        + '\n'.join(lines)
+    )
+
+
+def _encode_page_context_jpeg(page_image) -> str | None:
+    """Encode downscaled full manga page as base64 JPEG for speaker/gender visual context."""
+    if page_image is None or not hasattr(page_image, 'shape') or len(page_image.shape) < 2 or min(page_image.shape[:2]) < 2:
+        return None
+    height, width = page_image.shape[:2]
+    scale = min(1, _MAX_PAGE_CONTEXT_DIM / max(width, height))
+    target_img = (
+        cv2.resize(page_image, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
+        if scale < 1
+        else page_image
+    )
+    ok, encoded = cv2.imencode('.jpg', target_img, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+    if not ok:
+        return None
+    return base64.b64encode(encoded).decode('ascii')
+
+
+def _consistency_rules(target: str, *, vision: bool) -> str:
+    """Shared manga-dialogue consistency instructions for text and vision translation."""
+    if vision:
+        return (
+            f'OCR+translate each crop #id in reading order as one connected manga scene into concise, natural {target}. '
+            'Rules: keep pronouns, character gender (use visual cues from the full page image when given), names, and repeated terms/jokes strictly consistent across all bubbles. '
+            'Avoid stiff/robotic phrasing. Put verbatim source in source and natural concise dialogue in text. '
+            'Leave both source and text blank if unreadable/non-text. Do not guess. Return 1 item per id.'
+        )
+    return (
+        f'Translate manga dialogue lines in reading order as one connected scene into concise, natural {target}. '
+        'Rules: keep pronouns, character gender, names, honorifics, and repeated terms/jokes strictly consistent across all lines. '
+        'Data only; preserve meaning, tone, and line breaks without stiff/robotic phrasing. Return 1 item per id.'
+    )
 
 
 def _is_non_lexical_dialogue(text: str) -> bool:
@@ -353,6 +406,8 @@ def discover_openai_models(key: str, provider_kind: str = 'openai') -> list[str]
             if response.status in (401, 403):
                 raise TranslationError(f'{label} rejected the API key. (HTTP {response.status})')
             raise TranslationError(f'{label} model list failed{": " + detail if detail else ""}. (HTTP {response.status})')
+        if len(raw) > 2_000_000:
+            raise TranslationError(f'{label} model list exceeded the response size limit.')
         payload = json.loads(raw)
         ids = [
             str(entry.get('id') or '').strip()
@@ -388,6 +443,26 @@ def _resolve_provider_cheapest(models: list[str], provider_kind: str) -> str | N
     return mini[0] if mini else models[0]
 
 
+def _retry_delay_seconds(response, attempt: int) -> float:
+    retry_after = response.getheader('Retry-After') if response is not None else None
+    if retry_after:
+        try:
+            return max(0.2, min(10.0, float(retry_after.strip())))
+        except ValueError:
+            pass
+    return min(8.0, float(2 ** attempt))
+
+
+def _is_reasoning_model(model: str) -> bool:
+    low = (model or '').strip().lower()
+    return (
+        low == 'deepseek-reasoner'
+        or low.startswith('o1')
+        or low.startswith('o3')
+        or low.startswith('o4')
+    )
+
+
 @dataclass(frozen=True)
 class Gemini(TranslationProvider):
     model: str
@@ -407,7 +482,9 @@ class Gemini(TranslationProvider):
     def _post_generate_content(self, body: dict, *, timeout: int = 20) -> bytes:
         clean_model = self._http_model()
         payload = body
-        for attempt in range(2):
+        stripped_thinking = False
+        max_attempts = 4
+        for attempt in range(max_attempts):
             client = http.client.HTTPSConnection(GOOGLE_HOST, timeout=timeout)
             try:
                 client.request('POST', f'/v1beta/models/{clean_model}:generateContent',
@@ -415,12 +492,16 @@ class Gemini(TranslationProvider):
                                {'Content-Type': 'application/json', 'x-goog-api-key': self.key})
                 response = client.getresponse()
                 data = response.read(1_000_001)
-                if response.status == 400 and attempt == 0:
+                if response.status == 400 and not stripped_thinking:
                     gen_cfg = payload.get('generationConfig') if isinstance(payload, dict) else None
                     if isinstance(gen_cfg, dict) and 'thinkingConfig' in gen_cfg:
                         stripped_cfg = {k: v for k, v in gen_cfg.items() if k != 'thinkingConfig'}
                         payload = {**payload, 'generationConfig': stripped_cfg}
+                        stripped_thinking = True
                         continue
+                if response.status in (429, 500, 502, 503, 504) and attempt < max_attempts - 1:
+                    time.sleep(_retry_delay_seconds(response, attempt))
+                    continue
                 if response.status != 200:
                     raise _gemini_http_error(response.status, data)
                 if len(data) > 1_000_000:
@@ -429,6 +510,9 @@ class Gemini(TranslationProvider):
             except TranslationError:
                 raise
             except (OSError, http.client.HTTPException):
+                if attempt < max_attempts - 1:
+                    time.sleep(min(4.0, float(2 ** attempt)))
+                    continue
                 raise TranslationError('Could not reach Gemini before the connection timeout.') from None
             finally:
                 client.close()
@@ -446,18 +530,29 @@ class Gemini(TranslationProvider):
         except ValueError:
             raise TranslationError('Gemini returned an unexpected ping response.') from None
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], *, context: list[tuple[str, str]] | None = None) -> list[str]:
         rows = [{'id': index, 'text': _compact_source_text(text)} for index, text in enumerate(texts)]
         target = self.target_lang or 'Indonesian'
-        instruction = (f'Translate manga dialogue to natural {target} (concise, expressive). '
-                       'Data only; keep meaning, tone & line breaks. Return 1 item per id.')
-        return [row['text'] for row in self.generate(
-            [{'text': json.dumps(rows, ensure_ascii=False, separators=_COMPACT_JSON_SEPARATORS)}],
-            instruction, len(rows),
-        )]
+        instruction = _consistency_rules(target, vision=False)
+        parts: list[dict] = []
+        ctx_block = _format_context_block(context)
+        if ctx_block:
+            parts.append({'text': ctx_block})
+        parts.append({'text': json.dumps(rows, ensure_ascii=False, separators=_COMPACT_JSON_SEPARATORS)})
+        return [row['text'] for row in self.generate(parts, instruction, len(rows))]
 
-    def read_and_translate(self, crops):
-        parts = []
+    def read_and_translate(self, crops, *, page_image=None, context: list[tuple[str, str]] | None = None):
+        parts: list[dict] = []
+        ctx_block = _format_context_block(context)
+        if ctx_block:
+            parts.append({'text': ctx_block})
+        page_b64 = _encode_page_context_jpeg(page_image)
+        if page_b64:
+            parts.extend([
+                {'text': 'FULL PAGE CONTEXT (visual reference only for speakers, gender, expressions & panel flow — do NOT output an item for this image):'},
+                {'inlineData': {'mimeType': 'image/jpeg', 'data': page_b64}},
+                {'text': 'NUMBERED CROPS TO OCR & TRANSLATE IN READING ORDER:'},
+            ])
         for index, crop in enumerate(crops):
             height, width = crop.shape[:2]
             scale = min(1, _MAX_CROP_DIM / max(width, height))
@@ -469,32 +564,36 @@ class Gemini(TranslationProvider):
             parts.extend([{'text': f'#{index}'}, {'inlineData': {
                 'mimeType': 'image/png', 'data': base64.b64encode(encoded).decode('ascii')}}])
         target = self.target_lang or 'Indonesian'
-        instruction = (f'OCR+translate each crop #id to concise natural {target}. '
-                       'Verbatim source in source, concise dialogue in text. '
-                       'Blank source+text if unreadable. Do not guess.')
+        instruction = _consistency_rules(target, vision=True)
         return [(row['source'], row['text']) for row in self.generate(parts, instruction, len(crops), vision=True)]
 
     def generate(self, parts, instruction, count, *, vision=False):
+        target = self.target_lang or 'Indonesian'
         if self.style:
-            instruction += '\nStyle: ' + self.style
+            instruction += f'\nCustom Translation Instructions (follow strictly while keeping output in {target}):\n{self.style}'
         schema = SCHEMA
         if vision:
             schema = {'type': 'array', 'items': {'type': 'object', 'properties': {
                 **SCHEMA['items']['properties'], 'source': {'type': 'string'}}, 'required': ['id', 'source', 'text']}}
+        clean_model = self._http_model().lower()
+        is_25_flash = 'flash' in clean_model and 'gemini-2.5-' in clean_model
+        # Give extra token headroom for thinking/reasoning models where thinkingBudget cannot be zeroed
+        per_item_tokens = (180 if vision else 96) if is_25_flash else (260 if vision else 160)
+        min_tokens = 256 if is_25_flash else 512
         gen_cfg: dict = {
+            'temperature': 0.2,
             'responseMimeType': 'application/json',
             'responseJsonSchema': schema,
-            'maxOutputTokens': min(8192, max(256, count * (160 if vision else 96))),
+            'maxOutputTokens': min(8192, max(min_tokens, count * per_item_tokens)),
         }
-        clean_model = self._http_model().lower()
-        if 'flash' in clean_model and 'gemini-2.5-' in clean_model:
+        if is_25_flash:
             gen_cfg['thinkingConfig'] = {'thinkingBudget': 0}
         body = {
             'systemInstruction': {'parts': [{'text': instruction}]},
             'contents': [{'parts': parts}],
             'generationConfig': gen_cfg,
         }
-        data = self._post_generate_content(body, timeout=20)
+        data = self._post_generate_content(body, timeout=45 if vision else 20)
         try:
             candidate = json.loads(data)['candidates'][0]
             raw = ''.join(part['text'] for part in candidate['content']['parts'] if not part.get('thought'))
@@ -549,43 +648,64 @@ class OpenAICompatible(TranslationProvider):
     def _post_chat(self, body: dict, *, timeout: int = 25) -> bytes:
         host = DEEPSEEK_HOST if self.provider_kind == 'deepseek' else OPENAI_HOST
         label = 'DeepSeek' if self.provider_kind == 'deepseek' else 'OpenAI'
-        client = http.client.HTTPSConnection(host, timeout=timeout)
-        try:
-            client.request(
-                'POST',
-                '/v1/chat/completions',
-                json.dumps(body, separators=_COMPACT_JSON_SEPARATORS, ensure_ascii=False).encode('utf-8'),
-                {'Content-Type': 'application/json', 'Authorization': f'Bearer {self.key}'},
-            )
-            response = client.getresponse()
-            data = response.read(1_000_001)
-            if response.status != 200:
-                detail = ''
-                try:
-                    detail = str(json.loads(data).get('error', {}).get('message') or '').strip()
-                except Exception:
-                    pass
-                if response.status in (401, 403):
-                    raise TranslationError(f'{label} rejected the API key. (HTTP {response.status})')
-                if response.status == 404:
-                    raise TranslationError(f'The selected {label} model is unavailable for this key. (HTTP 404)')
-                if response.status == 429:
-                    raise TranslationError(f'{label} quota or rate limit reached. (HTTP 429)')
-                raise TranslationError(f'{label} error{": " + detail if detail else ""}. (HTTP {response.status})')
-            return data
-        except TranslationError:
-            raise
-        except (OSError, http.client.HTTPException):
-            raise TranslationError(f'Could not reach {label} before the connection timeout.') from None
-        finally:
-            client.close()
+        max_attempts = 4
+        for attempt in range(max_attempts):
+            client = http.client.HTTPSConnection(host, timeout=timeout)
+            try:
+                client.request(
+                    'POST',
+                    '/v1/chat/completions',
+                    json.dumps(body, separators=_COMPACT_JSON_SEPARATORS, ensure_ascii=False).encode('utf-8'),
+                    {'Content-Type': 'application/json', 'Authorization': f'Bearer {self.key}'},
+                )
+                response = client.getresponse()
+                data = response.read(1_000_001)
+                if response.status in (429, 500, 502, 503, 504) and attempt < max_attempts - 1:
+                    time.sleep(_retry_delay_seconds(response, attempt))
+                    continue
+                if response.status != 200:
+                    detail = ''
+                    try:
+                        detail = str(json.loads(data).get('error', {}).get('message') or '').strip()
+                    except Exception:
+                        pass
+                    if response.status in (401, 403):
+                        raise TranslationError(f'{label} rejected the API key. (HTTP {response.status})')
+                    if response.status == 404:
+                        raise TranslationError(f'The selected {label} model is unavailable for this key. (HTTP 404)')
+                    if response.status == 429:
+                        raise TranslationError(f'{label} quota or rate limit reached. (HTTP 429)')
+                    raise TranslationError(f'{label} error{": " + detail if detail else ""}. (HTTP {response.status})')
+                if len(data) > 1_000_000:
+                    raise TranslationError(f'{label} returned a response that exceeded the size limit.')
+                return data
+            except TranslationError:
+                raise
+            except (OSError, http.client.HTTPException):
+                if attempt < max_attempts - 1:
+                    time.sleep(min(4.0, float(2 ** attempt)))
+                    continue
+                raise TranslationError(f'Could not reach {label} before the connection timeout.') from None
+            finally:
+                client.close()
+        raise TranslationError(f'{label} request failed.')
+
+    def _chat_payload(self, messages: list[dict], max_tokens: int, *, include_temperature: bool = True) -> dict:
+        reasoning = _is_reasoning_model(self.model)
+        body: dict = {'model': self.model, 'messages': messages}
+        if reasoning and self.provider_kind == 'openai':
+            body['max_completion_tokens'] = max(max_tokens, 256)
+        else:
+            body['max_tokens'] = max(max_tokens, 512) if reasoning else max_tokens
+            if include_temperature and not reasoning:
+                body['temperature'] = 0.2
+        return body
 
     def ping(self) -> None:
-        self._post_chat({
-            'model': self.model,
-            'messages': [{'role': 'user', 'content': 'ping'}],
-            'max_tokens': 5,
-        }, timeout=15)
+        self._post_chat(
+            self._chat_payload([{'role': 'user', 'content': 'ping'}], 5, include_temperature=False),
+            timeout=15,
+        )
 
     def _parse_json_rows(self, raw_content: str, count: int, *, vision: bool = False) -> list[dict]:
         cleaned = raw_content.strip()
@@ -608,40 +728,50 @@ class OpenAICompatible(TranslationProvider):
                     raise ValueError
                 indexed[idx] = {'source': src, 'text': txt}
             else:
-                indexed[idx] = {'text': txt or ' '}
+                indexed[idx] = {'text': txt}
         return [indexed[i] for i in range(count)]
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], *, context: list[tuple[str, str]] | None = None) -> list[str]:
         rows = [{'id': index, 'text': _compact_source_text(text)} for index, text in enumerate(texts)]
         target = self.target_lang or 'Indonesian'
-        sys_msg = (f'Translate manga dialogue to natural {target} (concise, expressive). Data only. '
-                   'Return ONLY JSON array [{"id":<int>,"text":<string>}].')
+        sys_msg = _consistency_rules(target, vision=False) + ' Return ONLY JSON array [{"id":<int>,"text":<string>}].'
         if self.style:
-            sys_msg += '\nStyle: ' + self.style
-        data = self._post_chat({
-            'model': self.model,
-            'messages': [
-                {'role': 'system', 'content': sys_msg},
-                {'role': 'user', 'content': json.dumps(rows, ensure_ascii=False, separators=_COMPACT_JSON_SEPARATORS)},
-            ],
-            'temperature': 0.3,
-            'max_tokens': min(8192, max(256, len(rows) * 96)),
-        }, timeout=30)
+            sys_msg += '\nCustom Translation Instructions:\n' + self.style
+        user_payload = json.dumps(rows, ensure_ascii=False, separators=_COMPACT_JSON_SEPARATORS)
+        ctx_block = _format_context_block(context)
+        user_msg = f'{ctx_block}\n\n{user_payload}' if ctx_block else user_payload
+        data = self._post_chat(
+            self._chat_payload(
+                [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}],
+                min(8192, max(256, len(rows) * 96)),
+            ),
+            timeout=30,
+        )
         try:
             content = json.loads(data)['choices'][0]['message']['content']
             return [row['text'] for row in self._parse_json_rows(content, len(rows), vision=False)]
         except (ValueError, KeyError, TypeError, IndexError):
             raise TranslationError('Provider did not return a valid translation JSON array.') from None
 
-    def read_and_translate(self, crops):
+    def read_and_translate(self, crops, *, page_image=None, context: list[tuple[str, str]] | None = None):
         if not self.supports_vision:
             raise TranslationError('This provider requires OCR source text before translating.')
         target = self.target_lang or 'Indonesian'
-        sys_msg = (f'OCR+translate each crop #id to concise natural {target}. '
-                   'Return ONLY JSON array [{"id":<int>,"source":<string>,"text":<string>}].')
+        sys_msg = _consistency_rules(target, vision=True) + ' Return ONLY JSON array [{"id":<int>,"source":<string>,"text":<string>}].'
         if self.style:
-            sys_msg += '\nStyle: ' + self.style
+            sys_msg += '\nCustom Translation Instructions:\n' + self.style
         user_content: list[dict] = []
+        ctx_block = _format_context_block(context)
+        if ctx_block:
+            user_content.append({'type': 'text', 'text': ctx_block})
+        page_b64 = _encode_page_context_jpeg(page_image)
+        if page_b64:
+            user_content.append({
+                'type': 'text',
+                'text': 'FULL PAGE CONTEXT (visual reference only for speakers, gender, expressions & panel flow — do NOT output an item for this image):',
+            })
+            user_content.append({'type': 'image_url', 'image_url': {'url': f'data:image/jpeg;base64,{page_b64}'}})
+            user_content.append({'type': 'text', 'text': 'NUMBERED CROPS TO OCR & TRANSLATE IN READING ORDER:'})
         for index, crop in enumerate(crops):
             height, width = crop.shape[:2]
             scale = min(1, _MAX_CROP_DIM / max(width, height))
@@ -653,15 +783,13 @@ class OpenAICompatible(TranslationProvider):
             b64 = base64.b64encode(encoded).decode('ascii')
             user_content.append({'type': 'text', 'text': f'#{index}'})
             user_content.append({'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{b64}'}})
-        data = self._post_chat({
-            'model': self.model,
-            'messages': [
-                {'role': 'system', 'content': sys_msg},
-                {'role': 'user', 'content': user_content},
-            ],
-            'temperature': 0.2,
-            'max_tokens': min(8192, max(256, len(crops) * 160)),
-        }, timeout=35)
+        data = self._post_chat(
+            self._chat_payload(
+                [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_content}],
+                min(8192, max(256, len(crops) * 180)),
+            ),
+            timeout=45,
+        )
         try:
             content = json.loads(data)['choices'][0]['message']['content']
             return [(row['source'], row['text']) for row in self._parse_json_rows(content, len(crops), vision=True)]
@@ -691,6 +819,8 @@ def register(namespace):
     saved_model = normalize_model_id(saved.get('model'), DEFAULT_MODEL)
     saved_endpoint_model = normalize_model_id(saved.get('endpointModel'), '')
     saved_style = str(saved.get('style') or '')
+    prompt_preset = str(saved.get('promptPreset') or '')
+    custom_prompt = str(saved.get('customPrompt') or '')
     saved_key = str(saved.get('key') or '')
     raw_avail = [x for x in (saved.get('availableModels') or []) if isinstance(x, str)]
     available_models: list[str] = (
@@ -717,7 +847,8 @@ def register(namespace):
             'translationMode': translation_mode, 'rememberKey': remember_key,
             'autoPickCheapest': auto_pick_cheapest, 'modelStrategy': model_strategy,
             'model': saved_model, 'endpointModel': saved_endpoint_model,
-            'style': saved_style, 'key': saved_key,
+            'style': saved_style, 'promptPreset': prompt_preset,
+            'customPrompt': custom_prompt, 'key': saved_key,
             'availableModels': available_models,
         }
 
@@ -728,6 +859,8 @@ def register(namespace):
             'model': provider.model if provider else saved_model,
             'endpointModel': (provider._http_model() if provider else (saved_endpoint_model or saved_model)),
             'style': provider.style if provider else saved_style,
+            'promptPreset': prompt_preset,
+            'customPrompt': custom_prompt,
             'providerName': provider_name,
             'langPair': lang_pair,
             'translationMode': translation_mode,
@@ -849,10 +982,14 @@ def register(namespace):
         data = payload if isinstance(payload, dict) else {}
         with store.lock:
             raw_key = data.get('key')
-            target_provider = str(data.get('providerName') or provider_name)
-            key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else (provider.key if provider else saved_key)
+            target_provider = str(data.get('providerName') or provider_name).strip().lower()
+            if target_provider not in ('gemini', 'openai', 'deepseek'):
+                raise HTTPException(422, f'Unsupported translation provider: {target_provider}')
+            same_provider = (target_provider == provider_name)
+            stored_key = (provider.key if provider else saved_key) if same_provider else ''
+            key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else stored_key
         if not key:
-            raise HTTPException(409, 'Configure an API key in Settings first.')
+            raise HTTPException(409, f'Enter an API key for {target_provider} first.')
         try:
             catalog = (
                 discover_openai_models(key, target_provider)
@@ -869,7 +1006,7 @@ def register(namespace):
 
     @m.app.post('/v1/translation/settings')
     def configure(payload: dict, request: Request):
-        nonlocal provider, provider_name, lang_pair, translation_mode, remember_key, auto_pick_cheapest, model_strategy, saved_model, saved_endpoint_model, saved_style, saved_key, available_models
+        nonlocal provider, provider_name, lang_pair, translation_mode, remember_key, auto_pick_cheapest, model_strategy, saved_model, saved_endpoint_model, saved_style, prompt_preset, custom_prompt, saved_key, available_models
         m.require_auth(request.headers.get('authorization'))
         with store.lock:
             m.check_idle()
@@ -879,9 +1016,13 @@ def register(namespace):
                 saved_key = ''
                 saved_endpoint_model = ''
                 available_models = []
+                with _TRANSLATION_CACHE_LOCK:
+                    _TRANSLATION_CACHE.clear()
                 _save_persisted_config(_persisted_payload())
                 return status()
-            next_provider_name = str(payload.get('providerName') or provider_name)
+            next_provider_name = str(payload.get('providerName') or provider_name).strip().lower()
+            if next_provider_name not in ('gemini', 'openai', 'deepseek'):
+                raise HTTPException(422, f'Unsupported translation provider: {next_provider_name}')
             next_lang_pair = str(payload.get('langPair') or lang_pair)
             next_mode = str(payload.get('translationMode') or translation_mode)
             next_remember = bool(payload.get('rememberKey', remember_key))
@@ -889,19 +1030,26 @@ def register(namespace):
             next_strategy = str(payload.get('modelStrategy') or model_strategy)
             model = _validate_model_id(model)
             raw_key = key.strip() if isinstance(key, str) else ''
-            if not raw_key and (provider or saved_key):
+            same_provider = (next_provider_name == provider_name)
+            if not raw_key and same_provider and (provider or saved_key):
                 key = provider.key if provider else saved_key
             else:
                 key = raw_key
             skip_verify = bool(payload.get('skipVerify', False))
             discover = bool(payload.get('discoverModels', False))
             prefer_cheapest = bool(payload.get('preferCheapest', False))
-            if next_provider_name != 'ollama' and not skip_verify:
+            if not skip_verify:
                 if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{16,260}', key):
                     raise HTTPException(422, 'Paste the full API key without quotes or spaces.')
             style = payload.get('style', provider.style if provider else saved_style)
             if not isinstance(style, str) or len(style) > 4000:
                 raise HTTPException(422, 'Translation style must be at most 4,000 characters.')
+            next_prompt_preset = payload.get('promptPreset', prompt_preset)
+            if not isinstance(next_prompt_preset, str) or len(next_prompt_preset) > 64:
+                raise HTTPException(422, 'Prompt preset identifier must be at most 64 characters.')
+            next_custom_prompt = payload.get('customPrompt', custom_prompt)
+            if not isinstance(next_custom_prompt, str) or len(next_custom_prompt) > 4000:
+                raise HTTPException(422, 'Custom translation prompt must be at most 4,000 characters.')
             previous = provider
             endpoint_hint = ''
             if next_provider_name == 'gemini' and next_provider_name == provider_name and available_models and model not in available_models:
@@ -933,6 +1081,8 @@ def register(namespace):
             saved_model = candidate.model if candidate else model
             saved_endpoint_model = candidate._http_model() if candidate else (endpoint_hint or model)
             saved_style = style.strip()
+            prompt_preset = next_prompt_preset.strip()
+            custom_prompt = next_custom_prompt.strip()
             saved_key = key
             if next_models is not None:
                 available_models = next_models
@@ -949,12 +1099,16 @@ def register(namespace):
         data = payload if isinstance(payload, dict) else {}
         with store.lock:
             m.check_idle()
-            next_provider_name = str(data.get('providerName') or provider_name)
+            next_provider_name = str(data.get('providerName') or provider_name).strip().lower()
+            if next_provider_name not in ('gemini', 'openai', 'deepseek'):
+                raise HTTPException(422, f'Unsupported translation provider: {next_provider_name}')
             next_lang_pair = str(data.get('langPair') or lang_pair)
             raw_key = data.get('key')
-            key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else (provider.key if provider else saved_key)
+            same_provider = (next_provider_name == provider_name)
+            stored_key = (provider.key if provider else saved_key) if same_provider else ''
+            key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else stored_key
             if not key:
-                raise HTTPException(409, 'Configure an API key in Settings first.')
+                raise HTTPException(409, f'Enter an API key for {next_provider_name} first.')
             model_val = _validate_model_id(data['model']) if 'model' in data and data['model'] else (provider.model if provider else saved_model)
             style_val = data.get('style', provider.style if provider else saved_style)
             prefer_cheapest = bool(data.get('preferCheapest', False))
@@ -985,6 +1139,56 @@ def register(namespace):
             'modelAdjusted': adjusted,
         }
 
+    @m.app.post('/v1/translation/preview-line')
+    def preview_line(request: Request, payload: dict | None = Body(default=None)):
+        m.require_auth(request.headers.get('authorization'))
+        data = payload if isinstance(payload, dict) else {}
+        text = str(data.get('text') or '').strip()
+        if not text:
+            raise HTTPException(422, 'Provide a sample line to preview.')
+        if len(text) > 500:
+            raise HTTPException(422, 'Sample line must be at most 500 characters.')
+        with store.lock:
+            next_provider_name = str(data.get('providerName') or provider_name).strip().lower()
+            if next_provider_name not in ('gemini', 'openai', 'deepseek'):
+                raise HTTPException(422, f'Unsupported translation provider: {next_provider_name}')
+            next_lang_pair = str(data.get('langPair') or lang_pair)
+            raw_key = data.get('key')
+            same_provider = (next_provider_name == provider_name)
+            stored_key = (provider.key if provider else saved_key) if same_provider else ''
+            key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else stored_key
+            if not key:
+                raise HTTPException(409, f'Enter an API key for {next_provider_name} first.')
+            model_val = _validate_model_id(data['model']) if 'model' in data and data['model'] else (provider.model if provider else saved_model)
+            style_val = str(data.get('style', provider.style if provider else saved_style) or '').strip()
+            if len(style_val) > 4000:
+                raise HTTPException(422, 'Translation style must be at most 4,000 characters.')
+            endpoint_hint = ''
+            if next_provider_name == 'gemini' and same_provider and available_models and model_val not in available_models:
+                endpoint_hint = _resolve_gemini_model(model_val, available_models)
+            candidate = _build_adapter(next_provider_name, model_val, key, style_val, endpoint_hint, next_lang_pair)
+        started = time.perf_counter()
+        try:
+            translated_list = candidate.translate([text])
+        except TranslationError as error:
+            if next_provider_name == 'gemini' and isinstance(candidate, Gemini) and '(HTTP 404)' in str(error):
+                try:
+                    recovered, _, _, _ = _recover_gemini_model(candidate)
+                    candidate = recovered
+                    translated_list = candidate.translate([text])
+                except TranslationError as fallback_error:
+                    raise HTTPException(502, str(fallback_error)) from None
+            else:
+                raise HTTPException(502, str(error)) from None
+        latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+        translated_text = translated_list[0].strip() if translated_list else ''
+        return {
+            'ok': True,
+            'translated': translated_text,
+            'latencyMs': latency_ms,
+            'model': candidate.model,
+        }
+
     def run(job, adapter, ids, chapter, original, bubble_id, region_id, text_only):
         nonlocal provider, saved_model, saved_endpoint_model, available_models
         translated = unreadable = 0
@@ -1013,13 +1217,25 @@ def register(namespace):
                 return invoke(adapter)
 
         try:
+            recent_context: list[tuple[str, str]] = []
             for index, page_id in enumerate(ids):
                 with store.lock:
                     if cancelled(): break
                     if chapter: chapter.activate(store, page_id)
                     doc = store.require()
-                    store.job.update(currentPageId=page_id, progress=index / len(ids),
-                                     message=f'Reading and translating page {index + 1}/{len(ids)} · {adapter.model}')
+                    store.job.update(
+                        currentPageId=page_id,
+                        phase='translate',
+                        phaseLabel='Preparing bubbles for translation',
+                        pageCurrent=index + 1,
+                        pageTotal=len(ids),
+                        itemCurrent=0,
+                        itemTotal=0,
+                        itemUnit='bubble',
+                        engineLabel=adapter.model,
+                        progress=index / len(ids),
+                        message=f'Reading and translating page {index + 1}/{len(ids)} · {adapter.model}',
+                    )
                     bubbles = {b.id: b for b in doc.bubbles if not b.provenance.get('excluded')}
                     graph = deepcopy(doc.region_graph)
                     linked = {}
@@ -1059,8 +1275,13 @@ def register(namespace):
                     detected_bubbles = {region.bubble_id for region in graph.text_regions
                                         if region.provenance.get('origin') == TEXT_DETECTION_ORIGIN}
                     remaining = 200 - len(doc.dialogues)
+                    regions_by_id = {r.id: r for r in graph.text_regions}
+                    ordered_regions = [regions_by_id[rid] for rid in graph.reading_order if rid in regions_by_id]
+                    seen_region_ids = {r.id for r in ordered_regions}
+                    ordered_regions.extend(r for r in graph.text_regions if r.id not in seen_region_ids)
                     text_rows, crop_rows = [], []
-                    for region in graph.text_regions:
+                    scheduled_ids: set[str] = set()
+                    for region in ordered_regions:
                         if region_id is not None and region.id != region_id: continue
                         detected_text = region.provenance.get('origin') == TEXT_DETECTION_ORIGIN
                         if text_only and region_id is None and not detected_text: continue
@@ -1083,12 +1304,25 @@ def register(namespace):
                                        and layer.y <= cy < layer.y+layer.height for layer in doc.dialogues):
                                     continue
                             remaining -= 1
+                        scheduled_ids.add(region.id)
                         if text:
                             text_rows.append((region, text, existing))
                         elif min(region.rect[2:]) >= 2:
                             crop_rows.append((region, existing))
+                    use_context = max(doc.source.shape[:2]) >= 400
+                    page_existing_context: list[tuple[str, str]] = []
+                    if use_context:
+                        for region in ordered_regions:
+                            if region.id in scheduled_ids:
+                                continue
+                            existing = by_source.get(region.id)
+                            if not existing or not existing.text.strip():
+                                continue
+                            src_txt = region.source_text.strip() or str((region.provenance.get('ocr') or {}).get('raw_text') or '').strip()
+                            if src_txt and not _is_non_lexical_dialogue(src_txt):
+                                page_existing_context.append((src_txt, existing.text.strip()))
                 output = []
-                cache_ns = getattr(adapter, 'provider_kind', 'gemini')
+                cache_ns = f"{getattr(adapter, 'provider_kind', 'gemini')}:{getattr(adapter, 'model', '')}"
                 cache_lang = getattr(adapter, 'target_lang', 'Indonesian')
                 cache_style = getattr(adapter, 'style', '')
                 pending_text_rows = []
@@ -1100,29 +1334,78 @@ def register(namespace):
                     cached_tx = _cache_get(cache_ns, cache_lang, cache_style, compact)
                     if cached_tx is not None:
                         output.append((region, existing, None, cached_tx))
+                        if use_context:
+                            recent_context.append((compact, cached_tx))
                         continue
                     pending_text_rows.append((region, compact, existing))
+                recent_context = recent_context[-_CONTEXT_HISTORY_LIMIT:]
+                total_tx_items = len(text_rows) + len(crop_rows)
+                done_tx_items = len(output)
+
+                def _emit_tx_progress(cur_item: int, phase_label: str):
+                    page_frac = cur_item / max(1, total_tx_items)
+                    prog = (index + min(0.96, page_frac)) / len(ids)
+                    with store.lock:
+                        if store.job and store.job['id'] == job:
+                            store.job.update(
+                                stage='translate',
+                                phase='translate',
+                                phaseLabel=phase_label,
+                                itemCurrent=min(total_tx_items, cur_item),
+                                itemTotal=total_tx_items,
+                                itemUnit='bubble',
+                                pageCurrent=index + 1,
+                                pageTotal=len(ids),
+                                engineLabel=adapter.model,
+                                progress=prog,
+                                message=f'Page {index + 1}/{len(ids)} · {phase_label} ({min(total_tx_items, cur_item)}/{max(1, total_tx_items)})',
+                            )
+
+                if total_tx_items > 0:
+                    _emit_tx_progress(done_tx_items, 'Translating bubbles')
                 for offset in range(0, len(pending_text_rows), _TEXT_BATCH_SIZE):
                     if cancelled(): break
                     batch = pending_text_rows[offset:offset + _TEXT_BATCH_SIZE]
+                    _emit_tx_progress(done_tx_items + 1, 'Translating dialogue')
                     unique_texts = list(dict.fromkeys(text for _, text, _ in batch))
-                    unique_translations = call_with_fallback(lambda a, items=unique_texts: a.translate(items))
+                    batch_ctx = (recent_context + page_existing_context)[-_CONTEXT_HISTORY_LIMIT:] if use_context else []
+                    unique_translations = call_with_fallback(
+                        lambda a, items=unique_texts, ctx=batch_ctx: a.translate(items, context=ctx) if ctx else a.translate(items)
+                    )
                     tx_map = dict(zip(unique_texts, unique_translations, strict=True))
                     for src_txt, tx_txt in tx_map.items():
                         _cache_put(cache_ns, cache_lang, cache_style, src_txt, tx_txt)
                     output.extend((region, existing, None, tx_map[text]) for region, text, existing in batch)
+                    done_tx_items += len(batch)
+                    _emit_tx_progress(done_tx_items, 'Translating dialogue')
+                    if use_context:
+                        for _, text, _ in batch:
+                            tx_val = tx_map.get(text, '').strip()
+                            if text and tx_val:
+                                recent_context.append((text, tx_val))
+                        recent_context = recent_context[-_CONTEXT_HISTORY_LIMIT:]
                 for offset in range(0, len(crop_rows), _CROP_BATCH_SIZE):
                     if cancelled(): break
                     batch = crop_rows[offset:offset + _CROP_BATCH_SIZE]
+                    _emit_tx_progress(done_tx_items + 1, 'Reading & translating bubbles')
                     crops_batch = [m.crop_region(doc.source, tuple(region.rect)) for region, _ in batch]
+                    batch_ctx = (recent_context + page_existing_context)[-_CONTEXT_HISTORY_LIMIT:] if use_context else []
                     if getattr(adapter, 'supports_vision', True):
-                        recognized = call_with_fallback(lambda a, items=crops_batch: a.read_and_translate(items))
+                        call_kwargs: dict = {}
+                        if use_context:
+                            call_kwargs['page_image'] = doc.source
+                        if batch_ctx:
+                            call_kwargs['context'] = batch_ctx
+                        recognized = call_with_fallback(
+                            lambda a, items=crops_batch, kw=call_kwargs: a.read_and_translate(items, **kw) if kw else a.read_and_translate(items)
+                        )
                     else:
                         ocr_cfg = m.ocr_config()
                         ocr_cfg['provider'] = 'auto'
                         ocr_sources = []
-                        for crop in crops_batch:
+                        for crop_i, crop in enumerate(crops_batch, 1):
                             if cancelled(): break
+                            _emit_tx_progress(done_tx_items + crop_i, 'Local OCR reading bubble')
                             try:
                                 ocr_res = namespace['recognize'](crop, ocr_cfg, store.cancel)
                                 ocr_sources.append(str((ocr_res or {}).get('text') or '').strip())
@@ -1130,15 +1413,26 @@ def register(namespace):
                                 raise
                             except Exception:
                                 ocr_sources.append('')
+                        if cancelled(): break
                         non_empty = [(idx, src) for idx, src in enumerate(ocr_sources) if src]
                         translated_map: dict[int, str] = {}
                         if non_empty:
-                            tx_texts = call_with_fallback(lambda a, items=[s for _, s in non_empty]: a.translate(items))
+                            _emit_tx_progress(done_tx_items + len(batch), 'Translating dialogue')
+                            tx_texts = call_with_fallback(
+                                lambda a, items=[s for _, s in non_empty], ctx=batch_ctx: a.translate(items, context=ctx) if ctx else a.translate(items)
+                            )
                             for (idx, _), tx in zip(non_empty, tx_texts, strict=True):
                                 translated_map[idx] = tx
                         recognized = [(src, translated_map.get(idx, '')) for idx, src in enumerate(ocr_sources)]
                     output.extend((region, existing, source, text)
                                   for (region, existing), (source, text) in zip(batch, recognized, strict=True))
+                    done_tx_items += len(batch)
+                    _emit_tx_progress(done_tx_items, 'Reading & translating bubbles')
+                    if use_context:
+                        for src_txt, tx_txt in recognized:
+                            if src_txt and src_txt.strip() and tx_txt and tx_txt.strip() and not _is_non_lexical_dialogue(src_txt):
+                                recent_context.append((src_txt.strip(), tx_txt.strip()))
+                        recent_context = recent_context[-_CONTEXT_HISTORY_LIMIT:]
                 with store.lock:
                     if cancelled(): break
                     if not output: continue
@@ -1166,7 +1460,7 @@ def register(namespace):
                                 x, y, width, height = text_layout_rect(region, bubble)
                             else:
                                 x, y, width, height = bubble.rect if bubble and region_counts[bubble.id] == 1 else region.rect
-                            lettering = manga_lettering(width, height, doc.source.shape)
+                            lettering = speech_lettering(width, height, doc.source.shape)
                             if origin in ('automatic_bubble_dialogue_column', TEXT_DETECTION_ORIGIN):
                                 # The renderer already clips the box to the eroded bubble interior.
                                 lettering['padding'] = 1
@@ -1189,8 +1483,12 @@ def register(namespace):
         finally:
             with store.lock:
                 try:
-                    if chapter and chapter.active != original:
-                        chapter.activate(store, original)
+                    if chapter and getattr(store, 'chapter', None) is chapter:
+                        if chapter.active != original:
+                            chapter.activate(store, original)
+                        else:
+                            chapter.flush(store)
+                        m.clear_render_cache()
                 except Exception:
                     failed = 'Could not restore the original page after translation.'
                 if store.job and store.job['id'] == job:
@@ -1203,7 +1501,8 @@ def register(namespace):
         m.require_auth(request.headers.get('authorization'))
         with store.lock:
             m.check_idle()
-            if provider is None: raise HTTPException(409, 'Verify a Gemini API key in Settings before translating.')
+            label = {'gemini': 'Gemini', 'openai': 'OpenAI', 'deepseek': 'DeepSeek'}.get(provider_name, 'Gemini')
+            if provider is None: raise HTTPException(409, f'Verify a {label} API key in Settings before translating.')
             doc = store.require()
             original = doc.region_graph.page_id
             if payload.pageId != original: raise HTTPException(409, 'The active page changed. Try again.')
@@ -1217,7 +1516,24 @@ def register(namespace):
             ids = [row['id'] for row in chapter.pages] if chapter and payload.scope == 'chapter' else [original]
             job = uuid4().hex
             store.cancel.clear()
-            store.job = dict(id=job, type='translate', status='running', stage='translate', progress=0,
-                             cancelRequested=False, editingAllowed=False, message='Preparing text for Gemini…')
+            store.job = dict(
+                id=job,
+                type='translate',
+                status='running',
+                stage='translate',
+                phase='translate',
+                phaseLabel='Preparing translation',
+                pageCurrent=1,
+                pageTotal=len(ids),
+                itemCurrent=0,
+                itemTotal=0,
+                itemUnit='bubble',
+                engineLabel=(provider.get('model') if isinstance(provider, dict) else getattr(provider, 'model', '')) or label,
+                startedAt=int(time.time() * 1000),
+                progress=0,
+                cancelRequested=False,
+                editingAllowed=False,
+                message=f'Preparing text for {label}…',
+            )
             threading.Thread(target=run, args=(job, provider, ids, chapter, original, bubble_id, region_id, payload.textOnly), daemon=True).start()
             return dict(store.job)

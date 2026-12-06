@@ -123,7 +123,23 @@ def read_response(path, deadline):
         except (PermissionError, FileNotFoundError):
             if perf_counter() >= deadline:
                 raise DetectorUnavailable('Timed out reading the local inference response.')
-            sleep(.025)
+            sleep(.005)
+
+
+def _resolve_portable_path(raw: str, env_var: str, relative_fallbacks: tuple[Path, ...] = ()) -> str:
+    env_val = os.environ.get(env_var, '').strip()
+    if env_val:
+        p = Path(env_val)
+        return str(p if p.is_absolute() else (ROOT / p))
+    if raw:
+        p = Path(raw)
+        candidate = p if p.is_absolute() else (ROOT / p)
+        if candidate.exists():
+            return str(candidate)
+    for fb in relative_fallbacks:
+        if fb.exists():
+            return str(fb)
+    return raw
 
 
 def detection_config(provider=None):
@@ -133,6 +149,14 @@ def detection_config(provider=None):
     config.update(provider='yuchi_v4', model_name='Yuchi Fine-Tuned v4', task='detect')
     if provider == 'shima_v1':
         config.update(shima)
+    config['inference_python'] = _resolve_portable_path(
+        config.get('inference_python', ''),
+        'YUCHI_INFERENCE_PYTHON',
+        (ROOT.parent / 'python/python.exe', ROOT / '.venv-standalone/Scripts/python.exe'),
+    )
+    ckpt_env = 'YUCHI_SHIMA_CHECKPOINT' if provider == 'shima_v1' else 'YUCHI_V4_CHECKPOINT'
+    ckpt_fallbacks = (ROOT / 'models/shima_v1/best.pt',) if provider == 'shima_v1' else (ROOT / 'models/yuchi_v4/best.pt',)
+    config['checkpoint'] = _resolve_portable_path(config.get('checkpoint', ''), ckpt_env, ckpt_fallbacks)
     return config
 
 
@@ -211,7 +235,7 @@ class YuchiProcess:
                             session.close()
                             _session = None
                             raise DetectorUnavailable('Detector inference timed out; choose OpenCV or retry.')
-                        sleep(.025)
+                        sleep(.005)
                     result = read_response(result_path, deadline)
                     hardware = result.get('hardware', {})
                     if (not result.get('ok') or hardware.get('cuda_failed')

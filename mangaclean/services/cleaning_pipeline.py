@@ -43,15 +43,20 @@ def automatic_clean_safety(image, proposal, manual_mask=None):
             reasons.append('Container is not enclosed within its ROI.')
         # Recompute the protected band from container geometry, not from a safe
         # mask which may have been widened to preserve manual brush additions.
-        protected=cv2.erode(shape,np.ones((5,5),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
+        gray=cv2.cvtColor(image[y:y+h,x:x+w],cv2.COLOR_BGR2GRAY)
+        is_rect_container=(
+            proposal.analysis.get('strategy')=='four-sided container; notch-complete text mask'
+            and _rectangular_envelope(gray,shape) is not None
+        )
+        erode_k=3 if is_rect_container else 5
+        protected=cv2.erode(shape,np.ones((erode_k,erode_k),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
         unsafe=int(np.count_nonzero(mask & (255-protected)))
         if unsafe or np.any(mask & (255-safe)):
             reasons.append('Text mask intersects protected boundary/tail or lies outside the safe interior.')
         fraction=np.count_nonzero(mask)/max(1,np.count_nonzero(safe))
-        gray=cv2.cvtColor(image[y:y+h,x:x+w],cv2.COLOR_BGR2GRAY)
         bg=gray[(safe>0)&(mask==0)]
         ink=(gray<205)&(mask>0)
-        if fraction>.40:reasons.append('Mask covers an unusually large part of the interior.')
+        if fraction>.62:reasons.append('Mask covers an unusually large part of the interior.')
         if not bg.size or np.mean(bg>=225)<.95 or np.percentile(bg,95)-np.percentile(bg,5)>20:
             reasons.append('Unmasked interior is not confidently uniform and light.')
         if not np.any(ink):reasons.append('No removable dark strokes in this mask.')
@@ -67,7 +72,7 @@ def automatic_clean_safety(image, proposal, manual_mask=None):
         reasons.append(str(error))
     if proposal.analysis.get('automatic_mask_confidence')!='high' or proposal.analysis.get('warnings'):
         reasons.append('Automatic mask assessment requires review.')
-    if manual_mask is not None or any(b.provenance.get(k) for k in ('manual_corrected','manual_mask_approved')):
+    if (manual_mask is not None and np.any(manual_mask)) or any(b.provenance.get(k) for k in ('manual_corrected','manual_mask_approved')):
         reasons.append('Preserved manual corrections require an explicit mask preview.')
     if b.provenance.get('suggestion_needs_mask_review'):
         reasons.append('Accepted optional suggestion still requires mask review.')
@@ -122,15 +127,144 @@ def _rect_ink(gray,safe,padding):
 
 def boundary_ink_mask(gray, safe, padding=2):
     """Protect whole ink strokes that connect the interior to outside artwork."""
-    count, labels = cv2.connectedComponents(cv2.inRange(gray, 0, 205))
+    count, labels = cv2.connectedComponents(cv2.inRange(gray, 0, 185))
     outside_labels = np.unique(labels[safe == 0])
     protected = np.zeros(count, np.uint8)
     protected[outside_labels] = 255
     protected[0] = 0
-    return dilate_mask(protected[labels], max(2, padding))
+    return dilate_mask(protected[labels], max(1, padding))
 
 
-def prepare_text_selection(image, rect, bubble=None, padding=2):
+def enclosed_bubble_interior(gray, rx0, ry0, rx1, ry1, thresh):
+    """Return smooth interior cavity mask (uint8 0/255) for an enclosed white speech bubble,
+    or None if the ROI is unenclosed or textured.
+
+    Morphological closing bridges inward glyph notches (letters fused to the inner
+    bubble border) back into the clean cavity while protecting concave bubble walls
+    (joined double-bubble waists, cloud cusps, speech tails) and thick overlapping
+    artwork/hair via the exterior background and dark-core guards.
+    """
+    rh, rw = gray.shape[:2]
+    w, h = rx1 - rx0, ry1 - ry0
+    if w <= 0 or h <= 0:
+        return None
+    inner = gray[ry0:ry1, rx0:rx1]
+    if inner.size == 0:
+        return None
+    bright_th = min(215, max(185, int(thresh) + 20))
+    if float(np.mean(inner >= bright_th)) < 0.40:
+        return None
+
+    bright = (gray >= bright_th).astype(np.uint8) * 255
+    cy_c, cx_c = min(rh - 1, ry0 + h // 2), min(rw - 1, rx0 + w // 2)
+
+    cavity = None
+    for erode_k in (0, 3):
+        cand_bright = cv2.erode(bright, np.ones((erode_k, erode_k), np.uint8)) if erode_k else bright
+        n, clabels, _, _ = cv2.connectedComponentsWithStats(cand_bright)
+        if n <= 1:
+            continue
+        lbl = int(clabels[cy_c, cx_c])
+        if lbl == 0:
+            sub = clabels[ry0:ry1, rx0:rx1]
+            vals = sub[sub > 0]
+            if vals.size == 0:
+                continue
+            lbl = int(np.bincount(vals).argmax())
+        comp = ((clabels == lbl).astype(np.uint8)) * 255
+        edge_touches = (
+            int(bool(np.any(comp[0, :])))
+            + int(bool(np.any(comp[-1, :])))
+            + int(bool(np.any(comp[:, 0])))
+            + int(bool(np.any(comp[:, -1])))
+        )
+        comp_inner_frac = float(np.count_nonzero(comp[ry0:ry1, rx0:rx1])) / float(max(1, w * h))
+        if edge_touches <= 2 and comp_inner_frac >= 0.25:
+            cavity = comp
+            break
+
+    if cavity is None:
+        return None
+
+    cav_vals = gray[cavity > 0]
+    if cav_vals.size < 24 or float(np.median(cav_vals)) < 225.0:
+        return None
+
+    # Fill internal holes (isolated glyphs inside the white bubble cavity)
+    pad_cav = cv2.copyMakeBorder(cavity, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    cnts, _ = cv2.findContours(pad_cav, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return None
+    filled_pad = np.zeros_like(pad_cav)
+    cv2.drawContours(filled_pad, cnts, -1, 255, cv2.FILLED)
+    filled = filled_pad[1:-1, 1:-1]
+
+    # Identify exterior non-ink space connected to the ROI border (outside the bubble wall)
+    outside_seed = ((filled == 0) & (gray >= int(thresh) + 10)).astype(np.uint8) * 255
+    n_out, olabels, _, _ = cv2.connectedComponentsWithStats(outside_seed)
+    outer_bg = np.zeros((rh, rw), dtype=np.uint8)
+    if n_out > 1:
+        border_lbls = np.unique(np.concatenate([
+            olabels[0, :], olabels[-1, :], olabels[:, 0], olabels[:, -1],
+        ]))
+        border_lbls = border_lbls[border_lbls > 0]
+        if border_lbls.size:
+            lut = np.zeros(n_out, dtype=np.uint8)
+            lut[border_lbls] = 255
+            outer_bg = lut[olabels]
+
+    # Bridge inward glyph notches along the smooth inner wall face
+    k_close = min(35, max(21, int(min(w, h) * 0.55))) | 1
+    ell = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_close, k_close))
+    closed = cv2.morphologyEx(filled, cv2.MORPH_CLOSE, ell, borderType=cv2.BORDER_REPLICATE)
+
+    reclaimed = (closed > 0) & (filled == 0)
+    if not np.any(reclaimed):
+        return filled
+
+    box_pad = np.zeros((rh, rw), dtype=bool)
+    box_pad[max(0, ry0 - 2):min(rh, ry1 + 2), max(0, rx0 - 2):min(rw, rx1 + 2)] = True
+    reclaimed &= box_pad
+
+    has_outer = bool(np.any(outer_bg))
+    if has_outer:
+        wall_guard = cv2.dilate(outer_bg, np.ones((3, 3), np.uint8)) > 0
+        n_r, rlabels, _, _ = cv2.connectedComponentsWithStats(reclaimed.astype(np.uint8))
+        for k in range(1, n_r):
+            comp_k = (rlabels == k)
+            if np.any(comp_k & wall_guard):
+                reclaimed[comp_k] = False
+        reclaimed &= ~wall_guard
+
+    if np.any(reclaimed):
+        all_dark = (gray <= int(thresh)).astype(np.uint8)
+        dark_dt = cv2.distanceTransform(all_dark, cv2.DIST_L2, 3) if has_outer else None
+        n_r, rlabels, rstats, _ = cv2.connectedComponentsWithStats(reclaimed.astype(np.uint8))
+        max_glyph_area = max(400, int(0.25 * w * h))
+        for k in range(1, n_r):
+            area = int(rstats[k, cv2.CC_STAT_AREA])
+            comp_k = (rlabels == k)
+            dark_k = comp_k & (all_dark > 0)
+            dark_area = int(np.count_nonzero(dark_k))
+            local_thick = (
+                float(cv2.distanceTransform(dark_k.astype(np.uint8), cv2.DIST_L2, 3).max())
+                if dark_area else 0.0
+            )
+            if dark_area < 6 or area > max_glyph_area or local_thick > 7.5:
+                reclaimed[comp_k] = False
+                continue
+            if dark_dt is not None:
+                # Reject chips off thick overlapping dark artwork/hair (solid core >= 5px radius)
+                adj = cv2.dilate(dark_k.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+                if int(np.count_nonzero(adj & (dark_dt >= 5.0) & (~comp_k))) >= 8:
+                    reclaimed[comp_k] = False
+
+    result = filled.copy()
+    result[reclaimed] = 255
+    return result
+
+
+def prepare_text_selection(image, rect, bubble=None, padding=2, corner_radius=None):
     x, y, w, h = selection_rect(image, rect)
     H, W = image.shape[:2]
 
@@ -147,41 +281,77 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
 
     otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     thresh = min(205, max(40, int(otsu_val)))
+    # Keep light-gray screentones (175-240) out of the text mask when dark ink strokes exist
+    rx0, ry0 = x - x0, y - y0
+    rx1, ry1 = rx0 + w, ry0 + h
+    inner_gray = gray[ry0:ry1, rx0:rx1]
+    if inner_gray.size > 0 and np.any(inner_gray < 140) and float(np.mean((inner_gray >= 175) & (inner_gray <= 240))) >= 0.35:
+        thresh = min(thresh, 165)
     ink = cv2.inRange(gray, 0, thresh)
 
     count, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
     if count <= 1:
         raise ValueError('No text ink detected in this region.')
 
-    rx0, ry0 = x - x0, y - y0
-    rx1, ry1 = rx0 + w, ry0 + h
-
     # Separate structural boundary lineart (bubble walls, panel borders, hair, stall frames)
     # from isolated internal text glyphs
     structural = np.zeros(count, dtype=bool)
+    min_box_dim = min(w, h)
     for k in range(1, count):
         cx, cy, cw, ch, area = stats[k]
         touches_outer = (cx == 0 or cy == 0 or cx + cw >= rw or cy + ch >= rh)
         is_long = (cw >= 0.65 * rw or ch >= 0.65 * rh)
+        is_thin_line = (
+            max(cw / max(1, ch), ch / max(1, cw)) >= 12.0
+            and (cw >= 0.55 * w or ch >= 0.55 * h)
+        )
         is_large = area > 0.35 * rw * rh
         # Connected ink extending outside the box
         outside_left = max(0, rx0 - cx)
         outside_right = max(0, (cx + cw) - rx1)
         outside_top = max(0, ry0 - cy)
         outside_bottom = max(0, (cy + ch) - ry1)
-        extends_outside = max(outside_left, outside_right, outside_top, outside_bottom) >= 4
+        max_outside = max(outside_left, outside_right, outside_top, outside_bottom)
+        center_x = cx + cw * 0.5
+        center_y = cy + ch * 0.5
+        center_outside = (
+            center_x < rx0 - 3 or center_x > rx1 + 3 or center_y < ry0 - 3 or center_y > ry1 + 3
+        )
+        extends_outside = (
+            max_outside >= 10
+            or (max_outside >= 4 and (
+                cw >= 0.45 * rw or ch >= 0.45 * rh
+                or max(cw, ch) >= max(28, 0.40 * min_box_dim)
+                or center_outside
+            ))
+        )
 
-        if touches_outer or is_long or is_large or extends_outside:
+        if touches_outer or is_long or is_thin_line or is_large or extends_outside:
             structural[k] = True
 
     struct_mask = structural[labels].astype(np.uint8) * 255
-    struct_buf = cv2.dilate(struct_mask, np.ones((5, 5), np.uint8))
-
-    safe = np.full_like(gray, 255)
-    safe[[0, -1], :] = 0
-    safe[:, [0, -1]] = 0
-    safe &= cv2.bitwise_not(struct_buf)
-    safe &= cv2.bitwise_not(struct_mask)
+    safe_interior = enclosed_bubble_interior(gray, rx0, ry0, rx1, ry1, thresh)
+    if safe_interior is not None:
+        # Detach glyphs fused to the inner face of an enclosed speech-bubble border
+        # while keeping the dark border wall and all exterior artwork strictly protected.
+        wall_struct = struct_mask & cv2.bitwise_not(safe_interior)
+        struct_buf = cv2.dilate(wall_struct, np.ones((3, 3), np.uint8))
+        safe = np.full_like(gray, 255)
+        safe[[0, -1], :] = 0
+        safe[:, [0, -1]] = 0
+        safe &= cv2.bitwise_not(struct_buf)
+        safe &= cv2.bitwise_not(wall_struct)
+        interior_safe = safe_interior & cv2.bitwise_not(wall_struct)
+        interior_safe[[0, -1], :] = 0
+        interior_safe[:, [0, -1]] = 0
+        safe |= interior_safe
+    else:
+        struct_buf = cv2.dilate(struct_mask, np.ones((3, 3), np.uint8))
+        safe = np.full_like(gray, 255)
+        safe[[0, -1], :] = 0
+        safe[:, [0, -1]] = 0
+        safe &= cv2.bitwise_not(struct_buf)
+        safe &= cv2.bitwise_not(struct_mask)
 
     if bubble is not None:
         bx, by, bw, bh = bubble.rect
@@ -196,11 +366,16 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
             sub_safe[overlap_y0:overlap_y1, overlap_x0:overlap_x1] = sub_interior
             safe &= sub_safe
 
-    # Extract isolated glyph components within the rounded text box (ChisaText v2.0 blunt corners)
+    # Extract isolated glyph components matching exact ChisaText v2.0 blunt/sharp box geometry
+    rect_mask = np.zeros((rh, rw), dtype=np.uint8)
+    rect_mask[ry0:ry1, rx0:rx1] = 255
     box_mask = np.zeros((rh, rw), dtype=np.uint8)
     bw_box, bh_box = rx1 - rx0, ry1 - ry0
-    if min(bw_box, bh_box) >= 16:
-        rad = max(2, min(24, int(round(min(bw_box, bh_box) * 0.22))))
+    if corner_radius is not None:
+        rad = max(0, min(int(corner_radius), bw_box // 2, bh_box // 2))
+    else:
+        rad = max(1, min(6, int(round(min(bw_box, bh_box) * 0.08)))) if min(bw_box, bh_box) >= 16 else 0
+    if rad >= 2 and min(bw_box, bh_box) >= 2 * rad + 2:
         rad_x = rad_y = rad
         box_mask[ry0 + rad_y:ry1 - rad_y, rx0:rx1] = 255
         box_mask[ry0:ry1, rx0 + rad_x:rx1 - rad_x] = 255
@@ -214,14 +389,45 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
     else:
         box_mask[ry0:ry1, rx0:rx1] = 255
 
-    glyphs = (~structural)[labels].astype(np.uint8) * 255
-    glyphs &= box_mask
-    glyphs &= cv2.bitwise_not(struct_buf)
+    # Inside an enclosed white bubble cavity, never let rounded corner_radius clip
+    # real letters sitting safely inside the cavity (while preserving corner protection
+    # on unenclosed regions).
+    effective_box_mask = (
+        cv2.bitwise_or(box_mask, rect_mask & safe_interior)
+        if safe_interior is not None else box_mask
+    )
+
+    raw_glyphs = ((labels > 0) & (~structural)[labels]).astype(np.uint8) * 255
+    if safe_interior is not None:
+        detached_glyphs = ((ink > 0) & (safe_interior > 0)).astype(np.uint8) * 255
+        raw_glyphs = cv2.bitwise_or(raw_glyphs, detached_glyphs)
+    glyph_outside_rect = bool(
+        np.any(raw_glyphs[:ry0, :]) or np.any(raw_glyphs[ry1:, :]) or np.any(raw_glyphs[:, :rx0]) or np.any(raw_glyphs[:, rx1:])
+    )
+    glyphs = raw_glyphs & effective_box_mask
+    if safe_interior is not None:
+        glyphs &= cv2.bitwise_or(cv2.bitwise_not(struct_buf), safe_interior)
+    else:
+        glyphs &= cv2.bitwise_not(struct_buf)
 
     if not np.any(glyphs):
         raise ValueError('No removable text ink found in this selection.')
 
-    dilated_glyphs = cv2.dilate(glyphs, np.ones((3, 3), np.uint8))
+    pad_k = max(3, int(padding) * 2 + 1) if padding and int(padding) > 0 else 1
+    dilated_glyphs = cv2.dilate(glyphs, np.ones((pad_k, pad_k), np.uint8)) if pad_k > 1 else glyphs.copy()
+    # Prevent dilated cleaning mask from leaking outside the text selection rect
+    clamp_mask = np.zeros((rh, rw), dtype=np.uint8)
+    clamp_pad = 2 if glyph_outside_rect else 0
+    cx_min, cy_min = max(0, rx0 - clamp_pad), max(0, ry0 - clamp_pad)
+    cx_max, cy_max = min(rw, rx1 + clamp_pad), min(rh, ry1 + clamp_pad)
+    clamp_mask[cy_min:cy_max, cx_min:cx_max] = 255
+    if rad >= 2 and not glyph_outside_rect:
+        dilated_glyphs &= (
+            cv2.bitwise_or(box_mask, clamp_mask & safe_interior)
+            if safe_interior is not None else box_mask
+        )
+    else:
+        dilated_glyphs &= clamp_mask
     local = dilated_glyphs & safe
 
     if not np.any(local):
@@ -234,6 +440,71 @@ def prepare_text_selection(image, rect, bubble=None, padding=2):
     return mask, interior
 
 
+def prepare_lama_text_mask(image, rect, bubble=None, corner_radius=None):
+    """Build an ink + white-halo text mask over textured/illustrated manga areas for LaMa."""
+    x, y, w, h = selection_rect(image, rect)
+    H, W = image.shape[:2]
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    inner = gray[y:y+h, x:x+w]
+    if inner.size == 0:
+        return np.zeros((H, W), np.uint8)
+
+    box_mask = np.zeros((h, w), dtype=np.uint8)
+    rad = int(corner_radius) if (corner_radius is not None and int(corner_radius) > 1) else 0
+    rad = max(0, min(rad, w // 2, h // 2))
+    if rad >= 2 and min(w, h) >= 2 * rad + 2:
+        box_mask[rad:h - rad, :] = 255
+        box_mask[:, rad:w - rad] = 255
+        for cx_c, cy_c in (
+            (rad, rad),
+            (w - rad - 1, rad),
+            (rad, h - rad - 1),
+            (w - rad - 1, h - rad - 1),
+        ):
+            cv2.ellipse(box_mask, (cx_c, cy_c), (rad, rad), 0, 0, 360, 255, -1)
+    else:
+        box_mask.fill(255)
+
+    otsu_val, _ = cv2.threshold(inner, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    thresh = min(195, max(50, int(otsu_val)))
+    if np.any(inner < 140) and float(np.mean((inner >= 175) & (inner <= 240))) >= 0.35:
+        thresh = min(thresh, 165)
+    ink = cv2.inRange(inner, 0, thresh) & box_mask
+    if not np.any(ink):
+        return np.zeros((H, W), np.uint8)
+
+    local = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+
+    # Capture bright white stroke outlines hugging dark SFX lettering over halftone/art
+    pad_ring = np.zeros((H, W), np.uint8)
+    pad_ring[max(0, y - 12):min(H, y + h + 12), max(0, x - 12):min(W, x + w + 12)] = 255
+    pad_ring[y:y+h, x:x+w] = 0
+    ring_samples = gray[pad_ring > 0]
+    outer_med = float(np.median(ring_samples)) if ring_samples.size else 255.0
+    if outer_med < 238.0:
+        near_ink = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
+        white_halo = ((inner >= 242) & (near_ink > 0) & (box_mask > 0)).astype(np.uint8) * 255
+        if np.any(white_halo):
+            local = cv2.bitwise_or(local, cv2.dilate(white_halo, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))))
+
+    local &= box_mask
+    if bubble is not None:
+        bx, by, bw, bh = bubble.rect
+        overlap_x0 = max(x, bx)
+        overlap_y0 = max(y, by)
+        overlap_x1 = min(x + w, bx + bw)
+        overlap_y1 = min(y + h, by + bh)
+        sub_safe = np.zeros_like(local)
+        if overlap_x1 > overlap_x0 and overlap_y1 > overlap_y0:
+            sub_interior = bubble.interior[overlap_y0 - by:overlap_y1 - by, overlap_x0 - bx:overlap_x1 - bx]
+            sub_safe[overlap_y0 - y:overlap_y1 - y, overlap_x0 - x:overlap_x1 - x] = sub_interior
+        local &= sub_safe
+
+    mask = np.zeros((H, W), np.uint8)
+    mask[y:y+h, x:x+w] = (local > 0).astype(np.uint8) * 255
+    return mask
+
+
 def _segment(image,bubble,padding):
     draft=deepcopy(bubble)
     if not np.any(draft.interior):draft=repair_empty_mask(image,draft,padding)
@@ -242,19 +513,26 @@ def _segment(image,bubble,padding):
     rect=_rectangular_envelope(gray,shape)
     warnings=[]
     if rect is not None:
-        safe=cv2.erode(rect,np.ones((5,5),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
+        safe=cv2.erode(rect,np.ones((3,3),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
         mask,count,warnings=_rect_ink(gray,safe,padding)
         strategy='four-sided container; notch-complete text mask'
         draft.segmentation=rect;draft.interior=safe;draft.__dict__.pop('contours',None)
     else:
-        safe=draft.interior.copy()
-        selected=selection_mask(crop,(0,0,w,h),padding)
-        mask=selected.mask&safe
-        count=cv2.connectedComponents((mask>0).astype(np.uint8))[0]-1
-        strategy='closed white component; glyph mask'
-    # Label before clipping. Otherwise an outline crossing the predicted
-    # interior looks like an isolated glyph after the safe mask cuts it apart.
-    protected_ink = boundary_ink_mask(gray, safe, padding)
+        if draft.segmentation is not None and min(w, h) <= 80:
+            safe = cv2.erode(shape, np.ones((5, 5), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            draft.interior = safe
+        else:
+            safe = draft.interior.copy()
+        selected = selection_mask(crop, (0, 0, w, h), padding)
+        mask = selected.mask & safe
+        count = cv2.connectedComponents((mask > 0).astype(np.uint8))[0] - 1
+        strategy = 'closed white component; glyph mask'
+    # Label before clipping against container boundary (falling back to safe when
+    # no separate segmentation exists) so isolated glyphs in narrow bubbles are preserved
+    # while artwork/outlines crossing the container boundary stay protected.
+    boundary_ref = rect if rect is not None else (draft.segmentation if draft.segmentation is not None else safe)
+    boundary_pad = 1 if rect is not None else max(2, padding)
+    protected_ink = boundary_ink_mask(gray, boundary_ref, boundary_pad)
     protected_pixels = int(np.count_nonzero(mask & protected_ink))
     mask &= cv2.bitwise_not(protected_ink)
     n,_,ink_stats,_=cv2.connectedComponentsWithStats(cv2.inRange(gray,0,185)&safe)
@@ -266,7 +544,7 @@ def _segment(image,bubble,padding):
     white_fraction=float(np.mean(gray[safe>0]>=205)) if np.any(safe) else 0.
     masked_fraction=float(np.count_nonzero(mask)/max(1,np.count_nonzero(safe)))
     if white_fraction<.60:warnings.append('Interior is not confidently light; artwork or tone may be present.')
-    if masked_fraction>.45:warnings.append('Unusually large text mask; inspect artwork and borders.')
+    if masked_fraction>.65:warnings.append('Unusually large text mask; inspect artwork and borders.')
     if not np.any(mask):warnings.append('No reliable pending text strokes. Use mask editing; no fill will be substituted.')
     analysis=dict(strategy=strategy,automatic_mask_confidence='review' if warnings else 'high',
         warnings=warnings,mask_pixels=int(np.count_nonzero(mask)),masked_fraction=masked_fraction,
@@ -282,7 +560,7 @@ def prepare_bubble(image,bubble,pending,manual_mask=None,padding=2):
     x,y,w,h=bubble.rect
     validate_mask(bubble.interior,(h,w));validate_mask(bubble.text,(h,w))
     # Unknown legacy subtract-only scope cannot be safely regenerated.
-    manual=(manual_mask is not None or bubble.provenance.get('manual_corrected')
+    manual=((manual_mask is not None and np.any(manual_mask)) or bubble.provenance.get('manual_corrected')
         or bubble.provenance.get('manual_mask_approved'))
     approved=bubble.provenance.get('mask_approved') and np.any(pending[y:y+h,x:x+w])
     if manual or approved:
@@ -317,7 +595,7 @@ def assess_result(before,after,mask,proposals):
         before_gray=cv2.cvtColor(before[y:y+h,x:x+w],cv2.COLOR_BGR2GRAY)
         envelope=_rectangular_envelope(before_gray,shape)
         if envelope is not None:
-            analysis_safe=cv2.erode(envelope,np.ones((5,5),np.uint8))
+            analysis_safe=cv2.erode(envelope,np.ones((5,5),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
             remnants,_,_=_rect_ink(gray,analysis_safe,0)
         else:
             try:remnants=selection_mask(crop,(0,0,w,h),0).mask&safe
@@ -328,13 +606,13 @@ def assess_result(before,after,mask,proposals):
         damage=int(np.count_nonzero(difference[y:y+h,x:x+w]&protected&(local==0)))
         warnings=list(analysis.get('warnings',[]))
         boundary=envelope if envelope is not None else shape
-        ring=cv2.dilate(boundary,np.ones((3,3),np.uint8))-cv2.erode(boundary,np.ones((3,3),np.uint8))
+        ring=cv2.dilate(boundary,np.ones((3,3),np.uint8))-cv2.erode(boundary,np.ones((3,3),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
         boundary_damage=int(np.count_nonzero((ring>0)&(before_gray<185)&difference[y:y+h,x:x+w]))
         if boundary_damage:warnings.append(f'{boundary_damage} changed dark pixels near the container border; inspect possible damage.')
-        if np.count_nonzero(local)>.45*max(1,np.count_nonzero(safe)):
+        if np.count_nonzero(local)>.65*max(1,np.count_nonzero(safe)):
             warnings.append('Applied mask unusually large relative to the safe interior.')
         if residual:warnings.append(f'{residual} possible residual ink pixels ({near} near mask edges); inspect before/after.')
-        if analysis['strategy']=='preserved manual mask':warnings.append('Manual coverage requires visual result review.')
+        if analysis.get('strategy')=='preserved manual mask':warnings.append('Manual coverage requires visual result review.')
         if damage:warnings.append('Unexpected changes in protected pixels.')
         changed=int(np.count_nonzero(difference[y:y+h,x:x+w]&(local>0)))
         status='Failed' if not changed else 'Needs Result Review' if warnings else 'Cleaned'

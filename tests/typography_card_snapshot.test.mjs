@@ -40,11 +40,12 @@ async function component(source) {
   const runtime=synthetic(['jsx','jsxs','Fragment'],{jsx,jsxs:jsx,Fragment:'fragment'});
   const overlay=synthetic(['TextRegionOverlay'],{TextRegionOverlay:()=>null});
   const browser=synthetic(['FontBrowser'],{FontBrowser:()=>null});
+  const hf=synthetic(['HfColorSwatch','HfDisclosureCard','HfScrubber','HfSegmented','HfToggle','HfToggleSwatch'],{HfColorSwatch:()=>null,HfDisclosureCard:()=>null,HfScrubber:()=>null,HfSegmented:()=>null,HfToggle:()=>null,HfToggleSwatch:()=>null});
   const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const mod=new vm.SourceTextModule(code,{context});
   await mod.link(async name=>{
     if(name==='lucide-react'){const icons=await import(name);return synthetic(Object.keys(icons),icons);}
-    return name==='react'?react:name==='react/jsx-runtime'?runtime:name.includes('ui/typography')?helpers:name.includes('FontBrowser')?browser:overlay;
+    return name==='react'?react:name==='react/jsx-runtime'?runtime:name.includes('HyperFlowControls')?hf:name.includes('ui/typography')?helpers:name.includes('FontBrowser')?browser:overlay;
   });await mod.evaluate();
   return props=>{const h={props,callbacks:0,updates:0,executions:0,render(){active=h;h.executions++;h.output=mod.namespace.TypographyCardControls(h.props);active=null;}};h.render();return h;};
 }

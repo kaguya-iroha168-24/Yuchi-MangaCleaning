@@ -112,10 +112,76 @@ class LayoutTests(unittest.TestCase):
         self.assertFalse(any(a and not b for a, b in zip(ink, before)))
         self.assertEqual(before, mask.tobytes())
 
+    def test_float_stroke_width_validates_and_renders(self):
+        from mangaclean.core.composition import typography_style
+        self.assertEqual(typography_style({'stroke_width': 0.5}), {'stroke_width': 0.5})
+        self.assertEqual(typography_style({'stroke_width': 3.5}), {'stroke_width': 3.5})
+        values = self.dialogue(text='OUTLINE', width=240, height=120, size=28, auto_fit=False)
+        for sw in (0.5, 3.5):
+            result = renderer.render(dict(values, style=dict(stroke_width=sw, stroke_color='#ff0000')))
+            self.assertFalse(result['overflow'])
+            pixels = Image.open(BytesIO(base64.b64decode(result['png'])))
+            self.assertTrue(any(red > green and alpha for red, green, _, alpha in pixels.getdata()))
+
     def test_long_dialogue_bounded_fallback_preserves_words(self):
         text = ' '.join(['dialogue']*150)
         lines = renderer.lines_for(text, renderer.font_at('arial.ttf', 20), 180)
         self.assertEqual(' '.join(lines), text)
+
+    def test_contour_aware_oval_uses_diamond_contour_and_stays_inside_mask(self):
+        from mangaclean.core.dialogue import speech_lettering
+        w, h = 96, 200
+        mask = Image.new('L', (w, h), 0)
+        ImageDraw.Draw(mask).ellipse((3, 3, w - 4, h - 4), fill=255)
+        encoded = BytesIO(); mask.save(encoded, 'PNG')
+        clip = base64.b64encode(encoded.getvalue()).decode()
+        spec = speech_lettering(w, h, (1600, 1114))
+        result = renderer.render(self.dialogue(
+            text='Aku suka banget suasana hari hujan yang menenangkan!',
+            width=w, height=h, **spec
+        ), clip)
+        self.assertFalse(result['overflow'])
+        self.assertGreaterEqual(result['effectiveSize'], 14)
+        ink = Image.open(BytesIO(base64.b64decode(result['png']))).getchannel('A').tobytes()
+        self.assertTrue(any(ink))
+        self.assertFalse(any(a and not b for a, b in zip(ink, mask.tobytes())))
+
+    def test_explicit_hyphen_and_narrow_edge_bubbles_fit_without_overflow(self):
+        from mangaclean.core.dialogue import speech_lettering
+        # 1. Explicit hyphenated word in narrow oval (...SHI-MEJI-CHAN)
+        w1, h1 = 64, 155
+        m1 = Image.new('L', (w1, h1), 0)
+        ImageDraw.Draw(m1).ellipse((3, 3, w1 - 4, h1 - 4), fill=255)
+        b1 = BytesIO(); m1.save(b1, 'PNG')
+        r1 = renderer.render(self.dialogue(
+            text='...SHI-MEJI-CHAN', width=w1, height=h1, **speech_lettering(w1, h1, (1600, 1114))
+        ), base64.b64encode(b1.getvalue()).decode())
+        self.assertFalse(r1['overflow'])
+        self.assertGreaterEqual(r1['effectiveSize'], 16)
+        ink1 = Image.open(BytesIO(base64.b64decode(r1['png']))).getchannel('A').tobytes()
+        self.assertFalse(any(a and not b for a, b in zip(ink1, m1.tobytes())))
+
+        # 2. Cut-off left panel-edge narrow bubble (MEREKA SEMUA TUMBUH...)
+        w2, h2 = 52, 165
+        m2 = Image.new('L', (w2, h2), 0)
+        ImageDraw.Draw(m2).ellipse((-w2, 6, w2 - 2, h2 - 6), fill=255)
+        b2 = BytesIO(); m2.save(b2, 'PNG')
+        r2 = renderer.render(self.dialogue(
+            text='MEREKA SEMUA TUMBUH...', width=w2, height=h2, **speech_lettering(w2, h2, (1600, 1114))
+        ), base64.b64encode(b2.getvalue()).decode())
+        self.assertFalse(r2['overflow'])
+        self.assertGreaterEqual(r2['effectiveSize'], 13)
+        ink2 = Image.open(BytesIO(base64.b64decode(r2['png']))).getchannel('A').tobytes()
+        self.assertFalse(any(a and not b for a, b in zip(ink2, m2.tobytes())))
+
+    def test_speech_lettering_defaults_use_upright_comic_bold(self):
+        from mangaclean.core.dialogue import speech_lettering
+        spec = speech_lettering(96, 200, (1600, 1114))
+        self.assertEqual(spec['family'], 'Komika Text Kaps')
+        self.assertEqual(spec['weight'], 700)
+        self.assertFalse(spec['style']['italic'])
+        self.assertEqual(spec['minimum_size'], 8)
+        self.assertLessEqual(spec['padding'], 3)
 
 
 if __name__ == '__main__':

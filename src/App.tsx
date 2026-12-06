@@ -4,75 +4,174 @@ import { PageNavigation } from './ui/pageNavigation';
 import { processingPageIds, processingMessage, refreshJobImages, textCleanHint } from './ui/processing';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@radix-ui/react-tooltip';
-import { ArrowRightLeft, CircleHelp, Combine, Eraser, Eye, FolderOpen, Layers3, Link2, Link2Off, ListOrdered, Paintbrush, Plus, RotateCcw, Sparkles, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
+import { Toaster } from 'sonner';
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  Bandage,
+  CircleHelp,
+  Combine,
+  Download,
+  Eraser,
+  Eye,
+  FileText,
+  FolderOpen,
+  Languages,
+  Lasso,
+  Layers3,
+  LayoutGrid,
+  ListOrdered,
+  MousePointer2,
+  Paintbrush,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Save,
+  Scan,
+  Settings2,
+  Sparkles,
+  SplitSquareHorizontal,
+  Trash2,
+  Type,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { MangaCleanLogo } from './components/MangaCleanIcons';
-import { Api, ApiError, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
-import { ChapterNavigator } from './components/ChapterNavigator';
+import { Api, ApiError, type ChapterState, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
+import { ChapterNavigator, type PageRailStat } from './components/ChapterNavigator';
 import { AtelierHomeScreen } from './components/AtelierHomeScreen';
 import { addOrUpdateRecentProject, updateProjectInfo, createThumbnailDataUrl } from './utils/recentProjectsStorage';
+import { extractDroppedFiles, isExternalFileDrag, naturalSortFiles } from './utils/fileDrop';
 import { loadAtelierSettings } from './utils/settingsStorage';
-import { ContextToolbar, DockResizeHandle, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail } from './components/StudioShell';
-import { PreferencesDialog, QuickExportDialog, type TranslationSettings } from './components/PreferencesDialog';
+import { ContextToolbar, DockResizeHandle, EngineStatusBar, FeatureBadge, InspectorDock, PageNavigator, StudioHeader, ToolRail, type WorkspaceStage } from './components/StudioShell';
+import { PreferencesDialog, QuickExportDialog, type SettingsSectionId, type TranslationSettings } from './components/PreferencesDialog';
 import { type HealingToolMode } from './components/HealingPanel';
+import { CleanInspector, type CleanAccordion } from './components/CleanInspector';
+import { TranslateInspector } from './components/TranslateInspector';
+import { ManualBridgeModal, ManualBridgeToast, type ManualBridgeApplyReceipt } from './components/ManualBridgeModal';
+import { OnCanvasHud } from './components/OnCanvasHud';
+import { LiveProgressDock } from './components/LiveProgressDock';
+import { QALightbox } from './components/QALightbox';
+import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { blocksStudioShortcuts, resolveStudioShortcut } from './ui/shortcuts';
 import { CanvasWorkspace, ViewportModeControls, type CanvasTool, type HealingStroke, type PcdStage } from './components/CanvasWorkspace';
 import { SourceTextDialog, sessionForRegion, type TextEditSession } from './components/SourceTextDialog';
 import { RegionInteraction, type RegionRect } from './ui/regionEditing';
-import { computeAutoFitFontSize, evaluateDialogueOverflow } from './ui/mangaUtils';
+import { evaluateDialogueOverflow } from './ui/mangaUtils';
 import { QolCanvasContext } from './ui/qolContext';
 import { TypographySession } from './ui/typography';
-import { TypographyControls, TypographyExportNotice, TypographyLayerList } from './components/Typography';
+import { TYPOGRAPHY_PRESETS, TypographyControls, TypographyExportNotice, TypographyLayerList } from './components/Typography';
 import { ViewportController, type Point } from './ui/viewport';
 
 type Tool = CanvasTool;
 type Density = 'Balanced' | 'Compact' | 'Comfortable';
 const emptySelection = new Set<string>();
 
-async function applyAutoFitBatch(client: Api, applyState: (next: State) => void) {
-  const fresh = await client.get<State>('/v1/state');
-  const doc = fresh.document;
-  if (!doc || !doc.dialogues.length) return;
-  const bubbleById = new Map(doc.bubbles.map(b => [b.id, b]));
-  const updates: Array<{ id: string; size: number; minimum_size: number }> = [];
-  for (const d of doc.dialogues) {
-    if (!d.auto_fit || d.locked || !d.text.trim()) continue;
-    const parent = d.bubble_id ? bubbleById.get(d.bubble_id) : undefined;
-    const boxW = parent ? parent.rect[2] : d.width;
-    const boxH = parent ? parent.rect[3] : d.height;
-    const fitted = computeAutoFitFontSize({
-      text: d.text,
-      boxWidth: boxW,
-      boxHeight: boxH,
-      fontFamily: d.family,
-      fontWeight: d.weight,
-      italic: Boolean(d.style?.italic),
-      lineHeight: d.style?.line_height ?? 1.15,
-      letterSpacing: d.style?.letter_spacing ?? 0,
-    });
-    if (fitted.fontSize !== d.size) {
-      updates.push({ id: d.id, size: fitted.fontSize, minimum_size: Math.min(d.minimum_size, fitted.fontSize) });
+function mergeChapterThumbnails(previous: ChapterState | null | undefined, next: State): State {
+  if (!next.chapter || !previous || next.chapter.id !== previous.id) return next;
+  const prevById = new Map(previous.pages.map(p => [p.id, p]));
+  let changed = false;
+  const pages = next.chapter.pages.map(p => {
+    const prev = prevById.get(p.id);
+    if (!prev) return p;
+    const thumbnail = p.thumbnail || prev.thumbnail;
+    // Reuse identical previous row reference so memoized ChapterPageRow skips untouched sidebar thumbnails
+    if (
+      prev.name === p.name &&
+      prev.width === p.width &&
+      prev.height === p.height &&
+      prev.revision === p.revision &&
+      prev.dirty === p.dirty &&
+      prev.saved === p.saved &&
+      prev.bubbles === p.bubbles &&
+      prev.cleaned === p.cleaned &&
+      prev.translated === p.translated &&
+      prev.thumbnail === thumbnail
+    ) {
+      changed = true;
+      return prev;
     }
-  }
-  if (updates.length > 0) {
-    const next = await client.post<State>('/v1/dialogues/auto-fit-batch', { pageId: doc.pageId, updates });
-    applyState(next);
-  }
+    if (!p.thumbnail && thumbnail) {
+      changed = true;
+      return { ...p, thumbnail };
+    }
+    return p;
+  });
+  return changed ? { ...next, chapter: { ...next.chapter, pages } } : next;
+}
+
+function defaultSpeechLettering(width: number, height: number, pageWidth: number, pageHeight: number) {
+  const preferred = Math.max(18, Math.min(64, Math.round(Math.min(pageWidth, pageHeight) * 0.026)));
+  const padding = Math.max(1, Math.min(3, Math.round(Math.min(width, height) * 0.02)));
+  return {
+    family: 'Komika Text Kaps',
+    weight: 700,
+    size: preferred,
+    minimum_size: 8,
+    color: '#111216',
+    alignment: 'center' as const,
+    auto_fit: true,
+    padding,
+    style: { italic: false, line_height: 0.94, letter_spacing: -0.2 },
+  };
 }
 function useImage(url: string | null): HTMLImageElement | null {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
     if (!url) { setImage(null); return; }
-    setImage(null);
+    let cancelled = false;
     const next = new Image();
-    next.onload = () => setImage(next);
+    next.onload = () => { if (!cancelled) setImage(next); };
     next.src = url;
-    return () => { next.onload = null; if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
+    return () => { cancelled = true; next.onload = null; if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   }, [url]);
   return image;
 }
 
 function IconButton({ label, disabled, onClick, children, active = false }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode; active?: boolean }) {
   return <Tooltip><TooltipTrigger asChild><button type="button" className={`icon-button ${active ? 'active' : ''}`} aria-label={label} disabled={disabled} onClick={onClick}>{children}</button></TooltipTrigger><TooltipContent className="tooltip" sideOffset={7}>{label}</TooltipContent></Tooltip>;
+}
+
+function WorkspaceStatusBar({
+  controller,
+  connected,
+  document,
+  job,
+  selected,
+  tool,
+  activeContext,
+  errorCount,
+  onJumpError,
+  onCancel,
+}: {
+  controller: ViewportController;
+  connected: boolean;
+  document: State['document'];
+  job: Job | null;
+  selected: number;
+  tool: Tool;
+  activeContext: string;
+  errorCount: number;
+  onJumpError?: () => void;
+  onCancel?: () => void;
+}) {
+  const { scale } = useSyncExternalStore(controller.subscribeMetrics, controller.getMetrics, controller.getMetrics);
+  return (
+    <EngineStatusBar
+      connected={connected}
+      document={document}
+      job={job}
+      selected={selected}
+      tool={tool}
+      controller={controller}
+      activeContext={activeContext}
+      zoomPercent={document ? Math.round(scale * 100) : undefined}
+      errorCount={errorCount}
+      onJumpError={onJumpError}
+      onCancel={onCancel}
+    />
+  );
 }
 
 export default function App() {
@@ -87,11 +186,11 @@ export default function App() {
   const initialAtelierSettings = useMemo(() => loadAtelierSettings(), []);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [leftWidth, setLeftWidth] = useState(150);
-  const [rightWidth, setRightWidth] = useState(280);
+  const [leftWidth, setLeftWidth] = useState(192);
+  const [rightWidth, setRightWidth] = useState(304);
   const [exportOpen, setExportOpen] = useState(false);
   const [showOriginal] = useState(true);
-  const [showWorking] = useState(true);
+  const [showWorking, setShowWorking] = useState(true);
   const [showRegions] = useState(true);
   const [showSelection, setShowSelection] = useState(true);
   const [regionGesture, setRegionGesture] = useState(false);
@@ -106,7 +205,7 @@ export default function App() {
   const [approvedMap, setApprovedMap] = useState<Record<string, Set<string>>>({});
   const [showTypography, setShowTypography] = useState(true);
   const [density, setDensity] = useState<Density>(() => (localStorage.getItem('yuchi-tauri-density') as Density) || 'Balanced');
-  const [settings, setSettings] = useState<boolean | 'gemini-key'>(false);
+  const [settings, setSettings] = useState<null | { section: SettingsSectionId; needsGeminiKey?: boolean; fromSidebar?: 'fonts' | 'engine' }>(null);
   const [exportFormat, setExportFormat] = useState<'png' | 'jpeg'>('png');
   const [tool, setTool] = useState<Tool>('select');
   const viewport = useMemo(() => new ViewportController(), []);
@@ -143,12 +242,12 @@ export default function App() {
   const [maskUrl, setMaskUrl] = useState<string | null>(null);
   const [pcdStage, setPcdStage] = useState<PcdStage>('final');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [layerOpacity] = useState({ typeset: 100, mask: 70, working: 100, original: 100 });
+  const [layerOpacity, setLayerOpacity] = useState({ typeset: 100, mask: 60, working: 100, original: 100 });
   const [, setHealingMode] = useState<HealingToolMode>('ai-brush');
   const [inpaintEngine, setInpaintEngine] = useState<'lama' | 'opencv'>(() => initialAtelierSettings.inpainting.defaultEngine);
   const [healingDilation, setHealingDilation] = useState(() => initialAtelierSettings.inpainting.autoDilation ?? 2);
   const [healingContextPadding] = useState(64);
-  const [autoHealOnRelease] = useState(true);
+  const [autoHealOnRelease, setAutoHealOnRelease] = useState(true);
   const [pureColor, setPureColor] = useState<[number, number, number]>([255, 255, 255]);
   const [eyedropperActive, setEyedropperActive] = useState(false);
   const [method, setMethod] = useState(() => initialAtelierSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended');
@@ -171,6 +270,19 @@ export default function App() {
   const sourceCommit = useRef<Promise<void>>(Promise.resolve());
   const progressVersion = useRef('');
   const [manualDraft, setManualDraft] = useState('');
+  const workspaceDragDepthRef = useRef(0);
+  const [workspaceDropZone, setWorkspaceDropZone] = useState<'canvas' | 'pagestrip' | null>(null);
+  const [stage, setStage] = useState<WorkspaceStage>('typeset');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [brushHardness, setBrushHardness] = useState(85);
+  const [zenCollapse, setZenCollapse] = useState(false);
+  const [isPaintingStroke, setIsPaintingStroke] = useState(false);
+  const [cleanAccordion, setCleanAccordion] = useState<CleanAccordion>(null);
+  const [typesetAdvancedOpen, setTypesetAdvancedOpen] = useState(false);
+  const [activePresetSlot, setActivePresetSlot] = useState<number | null>(1);
+  const [protectBubbleBorder, setProtectBubbleBorder] = useState(true);
+  const [manualBridgeOpen, setManualBridgeOpen] = useState(false);
+  const [manualBridgeToast, setManualBridgeToast] = useState<{ batchId: string; appliedCount: number; skippedExistingCount: number } | null>(null);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const completedJob = useRef<string | null>(null);
@@ -182,29 +294,11 @@ export default function App() {
   const document = state.document;
   const documentFrameKey = document && state.chapter ? `${state.chapter.id}:${document.revision}` : undefined;
   const lastDocumentFrameKey = useRef<string | undefined>(undefined);
-  const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
-  useEffect(() => {
-    if (!state.chapter) return;
-    for (const page of state.chapter.pages) {
-      if (page.thumbnail && !thumbnailCache.current.has(page.id)) {
-        const img = new Image();
-        img.src = `data:image/png;base64,${page.thumbnail}`;
-        thumbnailCache.current.set(page.id, img);
-      }
-    }
-  }, [state.chapter?.id, state.chapter?.pages]);
   const pendingPage = state.chapter?.pages.find(page => page.id === pendingPageId && page.id !== document?.pageId);
   const fullCached = pendingPage && state.chapter ? frames.peek(pendingPage.id, `${state.chapter.id}:${pendingPage.revision}`) : null;
-  const thumbImg = pendingPage ? thumbnailCache.current.get(pendingPage.id) : null;
-  const cachedPreview = fullCached ?? (pendingPage && thumbImg ? {
-    pageId: pendingPage.id,
-    originalUrl: thumbImg.src,
-    workingUrl: thumbImg.src,
-    original: thumbImg,
-    working: thumbImg,
-    bubbles: [],
-    textRegions: [],
-  } as PageFrame : null);
+  // Never stretch the low-res sidebar thumbnail onto the full canvas; show only full-resolution cached frames.
+  const cachedPreview = fullCached;
+  const pageSwitchingCold = Boolean(pendingPage && !fullCached);
   const composition = document?.composition ?? {};
   const active = useMemo(() => document?.bubbles.find(bubble => selected.has(bubble.id)) ?? null, [document, selected]);
   const activeText = useMemo(() => document?.textRegions.find(region => region.id === activeTextId) ?? null, [document, activeTextId]);
@@ -245,39 +339,53 @@ export default function App() {
 
 
   useEffect(() => () => frames.dispose(), [frames]);
+  const lamaWarmedRef = useRef(false);
+  const chapterRef = useRef<ChapterState | null>(null);
+  chapterRef.current = state.chapter ?? null;
 
-  // Preload chapter pages in background so page switching is instant
+  // Preload nearby chapter pages sequentially (1 at a time to keep HTTP pool responsive for clicks)
+  // including lightweight region metadata so switching to any nearby page paints full boxes on Frame 0.
+  const preloadSignature = state.chapter
+    ? `${state.chapter.id}|${state.chapter.activePageId}|${state.chapter.pages.map(p => `${p.id}:${p.revision}:${p.cleaned ? 1 : 0}`).join(',')}`
+    : '';
   useEffect(() => {
-    if (!api || !state.chapter || jobActive) return;
+    if (!api || !preloadSignature || jobActive) return;
     let cancelled = false;
     const preloadPages = async () => {
-      const chapter = state.chapter;
+      const chapter = chapterRef.current;
       if (!chapter) return;
       const pages = chapter.pages;
       const activeIdx = pages.findIndex(p => p.id === chapter.activePageId);
-      const ordered = [...pages].sort((a, b) => {
-        const distA = Math.abs(pages.indexOf(a) - activeIdx);
-        const distB = Math.abs(pages.indexOf(b) - activeIdx);
-        return distA - distB;
-      });
-      for (const page of ordered) {
+      if (activeIdx < 0) return;
+      const targets: typeof pages = [];
+      for (let dist = 1; dist < pages.length && targets.length < 20; dist++) {
+        if (activeIdx + dist < pages.length) targets.push(pages[activeIdx + dist]);
+        if (activeIdx - dist >= 0 && targets.length < 20) targets.push(pages[activeIdx - dist]);
+      }
+      for (const page of targets) {
         if (cancelled) break;
-        if (page.id === chapter.activePageId) continue;
-        const cacheKey = `${chapter.id}:${page.revision}`;
-        if (frames.peek(page.id, cacheKey)) continue;
-        try {
-          await frames.preload(api, page.id, cacheKey);
-        } catch {
-          // Preload error, non-blocking
-        }
+        const key = `${chapter.id}:${page.revision}`;
+        if (frames.peek(page.id, key)) continue;
+        const skipWorking = !page.cleaned && page.revision === 0;
+        await frames.preload(api, page.id, key, { skipWorking }).catch(() => false);
       }
     };
-    const timer = setTimeout(preloadPages, 30);
+    const timer = setTimeout(preloadPages, 20);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [api, state.chapter?.id, state.chapter?.activePageId, state.chapter?.pages, jobActive]);
+  }, [api, preloadSignature, jobActive, frames]);
   useLayoutEffect(() => {
     lastDocumentFrameKey.current = documentFrameKey;
-    if (document && documentFrameKey) frames.rememberDetections(document.pageId, documentFrameKey, document.bubbles.filter(b => !b.excluded), document.textRegions);
+    if (document && documentFrameKey) {
+      frames.rememberDetections(
+        document.pageId,
+        documentFrameKey,
+        document.bubbles.filter(b => !b.excluded),
+        document.textRegions,
+        documentFrameKey,
+        document.readingOrder,
+        document.dialogues,
+      );
+    }
   }, [document, documentFrameKey, frames, pageFrame]);
   const refresh = useCallback(async (client: Api, withImages = false, knownState?: State, ready?: () => void, workingOnly = false, reuseFrame = false, textScanOnly = false) => {
     if (navigation.running && !knownState) return;
@@ -316,12 +424,11 @@ export default function App() {
       const version = `${job?.id}:${job?.result?.stateVersion}`;
       if (job?.editingAllowed && job.result?.stateVersion && version !== progressVersion.current) {
         progressVersion.current = version;
-        void api.get<State>('/v1/state').then(next => setState(previous => next.document?.pageId === previous.document?.pageId && next.document!.revision >= previous.document!.revision ? { ...next, job: previous.job } : previous)).catch(reportError);
+        void api.get<State>('/v1/state').then(next => setState(previous => next.document && previous.document && next.document.pageId === previous.document.pageId && next.document.revision >= previous.document.revision ? { ...next, job: previous.job } : previous)).catch(reportError);
       }
       if (job && (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') && completedJob.current !== `${job.id}:${job.status}`) {
         completedJob.current = `${job.id}:${job.status}`;
         void refresh(api, refreshJobImages(job), undefined, undefined, job.type === 'detect-text', false, false)
-          .then(() => (job.status === 'done' && job.type === 'translate' ? applyAutoFitBatch(api, setState) : undefined))
           .catch(reportError);
         if(job.status==='done' && ['process','detect-bubbles','detect-text'].includes(job.type))setSaveNotice(processingMessage(job));
         if(job.status==='done' && job.type==='translate') {
@@ -349,28 +456,65 @@ export default function App() {
     }
   }, [document?.pageId, document?.width, document?.height]);
   useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (displayDocument?.dirty) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [displayDocument?.dirty]);
+  useEffect(() => {
+    const syncNarrowViewport = () => {
+      if (typeof window === 'undefined') return;
+      if (window.innerWidth < 1280 && viewport.getSnapshot().mode === 'dual') {
+        viewport.update({ mode: stage === 'clean' ? 'onion' : 'single', peek: false });
+      }
+    };
+    window.addEventListener('resize', syncNarrowViewport);
+    return () => window.removeEventListener('resize', syncNarrowViewport);
+  }, [viewport, stage]);
+
+  useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Tab' && document && !settings && !exportOpen && !textEditor && !busy && !running) {
+      const inWorkspace = activeView === 'workspace';
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (settings || exportOpen || textEditor) return;
+        event.preventDefault();
+        setPaletteOpen(prev => !prev);
+        return;
+      }
+      if (paletteOpen) return;
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && inWorkspace && document && !blocksStudioShortcuts(event.target, event.isComposing)) {
+        const digit = Number(event.key);
+        if (digit >= 1 && digit <= 5) {
+          event.preventDefault();
+          applyTypographyPreset(digit as 1 | 2 | 3 | 4 | 5);
+          return;
+        }
+      }
+      if (event.key === 'Tab' && inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && document && !settings && !exportOpen && !textEditor && !busy && !running) {
         event.preventDefault();
         cycleBubble(event.shiftKey ? -1 : 1);
         return;
       }
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && document && !settings && !exportOpen && !textEditor && !busy && !running) {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && inWorkspace && document && !settings && !exportOpen && !textEditor && !busy && !running) {
         event.preventDefault();
         approveAndAdvance();
         return;
       }
-      if (event.key === '\\' && !blocksStudioShortcuts(event.target, event.isComposing) && document) {
+      if (event.key === '\\' && inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && document) {
         event.preventDefault();
-        viewport.toggleDual();
+        viewport.cycleMode();
         return;
       }
-      if (event.key === 'PageDown' && !blocksStudioShortcuts(event.target, event.isComposing) && canNavigate) {
+      if (event.key === 'PageDown' && inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && canNavigate) {
         const next = goToAdjacentPage(1);
         if (next) { event.preventDefault(); next(); }
         return;
       }
-      if (event.key === 'PageUp' && !blocksStudioShortcuts(event.target, event.isComposing) && canNavigate) {
+      if (event.key === 'PageUp' && inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && canNavigate) {
         const prev = goToAdjacentPage(-1);
         if (prev) { event.preventDefault(); prev(); }
         return;
@@ -381,8 +525,18 @@ export default function App() {
           activeEl.blur();
           return;
         }
+        if (cleanAccordion) {
+          event.preventDefault();
+          setCleanAccordion(null);
+          return;
+        }
+        if (typesetAdvancedOpen) {
+          event.preventDefault();
+          setTypesetAdvancedOpen(false);
+          return;
+        }
       }
-      if((event.key === 'Delete' || event.key === 'Backspace') && !blocksStudioShortcuts(event.target, event.isComposing) && !settings && !exportOpen && !textEditor && !busy && !running) {
+      if((event.key === 'Delete' || event.key === 'Backspace') && inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && !settings && !exportOpen && !textEditor && !busy && !running) {
         if (selectedDialogueId) {
           event.preventDefault();
           deleteDialogue(selectedDialogueId);
@@ -395,7 +549,7 @@ export default function App() {
         }
         return;
       }
-      if (!blocksStudioShortcuts(event.target, event.isComposing) && activeView === 'workspace' && (event.key === 'Escape' || event.key === 'Enter') && !settings && !exportOpen && !textEditor && !regionGesture && qolActionsRef.current.reorderMode) {
+      if (!blocksStudioShortcuts(event.target, event.isComposing) && inWorkspace && (event.key === 'Escape' || event.key === 'Enter') && !settings && !exportOpen && !textEditor && !regionGesture && qolActionsRef.current.reorderMode) {
         event.preventDefault();
         event.stopPropagation();
         void qolActionsRef.current.finishReorderMode();
@@ -420,12 +574,29 @@ export default function App() {
           return;
         }
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') {
+        if (busy || running || jobActive || settings || exportOpen || manualBridgeOpen || textEditor || blocksStudioShortcuts(event.target, event.isComposing)) return;
         event.preventDefault();
         chooseFolder();
         return;
       }
-      if (!blocksStudioShortcuts(event.target, event.isComposing) && !settings && !exportOpen && !textEditor && !regionGesture && document) {
+      if (!inWorkspace && event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        if (!busy && !running && !settings && !exportOpen && !manualBridgeOpen && !paletteOpen && !textEditor && (document || state.chapter) && !blocksStudioShortcuts(event.target, event.isComposing)) {
+          const targetEl = event.target as HTMLElement | null;
+          if (!targetEl?.closest('button, a, [role="button"], [role="menuitem"]')) {
+            event.preventDefault();
+            setActiveView('workspace');
+            return;
+          }
+        }
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'n') {
+        if (busy || running || jobActive || settings || exportOpen || textEditor || blocksStudioShortcuts(event.target, event.isComposing)) return;
+        event.preventDefault();
+        chooseFolder();
+        return;
+      }
+      if (inWorkspace && !blocksStudioShortcuts(event.target, event.isComposing) && !settings && !exportOpen && !textEditor && !regionGesture && document) {
         if (event.key === '[' || event.key === ']') {
           event.preventDefault();
           const delta = event.key === '[' ? -4 : 4;
@@ -441,27 +612,49 @@ export default function App() {
       const shortcut = resolveStudioShortcut(event);
       if (!shortcut) return;
       if (event.ctrlKey || event.metaKey) event.preventDefault();
-      if (blocksStudioShortcuts(event.target, event.isComposing) || settings || exportOpen || textEditor || regionGesture || event.repeat) return;
+      if (blocksStudioShortcuts(event.target, event.isComposing) || settings || exportOpen || manualBridgeOpen || textEditor || regionGesture || event.repeat) return;
+      if (!inWorkspace && shortcut !== 'open' && shortcut !== 'settings' && shortcut !== 'command-palette') return;
       event.preventDefault();
+      if (shortcut === 'command-palette') { setPaletteOpen(prev => !prev); return; }
       if (shortcut === 'open' && !busy && !running) choose();
       if (shortcut === 'save' && document && !busy && !running) download('project');
       if (shortcut === 'scan' && canScan) scan();
-      if (shortcut === 'undo') undo();
+      if (shortcut === 'scan-all' && canScan) scan('all');
+      if (shortcut === 'translate-chapter' && api && document && !pendingPageId) translate(detectAll && pageCount > 1 ? 'chapter' : 'page');
+      if (shortcut === 'next-overflow' && document) jumpToNextOverflow();
+      if (shortcut === 'toggle-left' && document) setLeftCollapsed(v => !v);
+      if (shortcut === 'toggle-right' && document) setRightCollapsed(v => !v);
+      if (shortcut === 'cycle-view' && document) viewport.cycleMode();
+      if (shortcut === 'auto-clean' && canScan) scan('current');
+      if (shortcut === 'undo') {
+        if (manualBridgeToast) { undoManualBridge(manualBridgeToast.batchId); }
+        else { undo(); }
+      }
       if (shortcut === 'redo') redo();
       if (shortcut === 'export' && document && !busy && !running) setExportOpen(true);
-      if (shortcut === 'settings') setSettings(true);
+      if (shortcut === 'settings') setSettings({ section: 'translation' });
       if (shortcut === 'select') activateTool('select');
-      if (shortcut === 'manual') activateTool('manual');
+      if (shortcut === 'heal-brush') { setHealBrushMode('add'); setRightCollapsed(false); activateTool('heal-brush'); }
+      if (shortcut === 'touchup-brush' && document) activateTool(tool === 'heal-touchup' ? 'select' : 'heal-touchup');
+      if (shortcut === 'eraser') { setHealBrushMode('erase'); setRightCollapsed(false); activateTool('heal-brush'); }
+      if (shortcut === 'manual-rect') activateTool('manual');
       if (shortcut === 'text') activateTool('text');
-      if (shortcut === 'pan') activateTool('pan');
+      if (shortcut === 'pan') {
+        if (stage === 'clean') {
+          if (healingStrokes.some(s => s.mode === 'add')) applyHealingRemove();
+          else if (canCleanSelected) clean();
+        } else {
+          activateTool('pan');
+        }
+      }
       if (shortcut === 'mask') {
-        if (activeView === 'workspace' && qolActionsRef.current.canMerge && !busy && !running) void qolActionsRef.current.mergeSelectedBoxes();
+        if (inWorkspace && qolActionsRef.current.canMerge && !busy && !running) void qolActionsRef.current.mergeSelectedBoxes();
         else activateTool('mask-add');
       }
-      if (shortcut === 'reorder' && activeView === 'workspace' && document && !busy && !running) void qolActionsRef.current.toggleReorderMode();
-      if (shortcut === 'split' && activeView === 'workspace' && document && !busy && !running && qolActionsRef.current.canSplit) void qolActionsRef.current.splitSelectedBox();
+      if (shortcut === 'reorder' && inWorkspace && document && !busy && !running) void qolActionsRef.current.toggleReorderMode();
+      if (shortcut === 'split' && inWorkspace && document && !busy && !running && qolActionsRef.current.canSplit) void qolActionsRef.current.splitSelectedBox();
       if (shortcut === 'zoom' && document) viewport.zoomBy(1.2);
-      if (shortcut === 'view' && document) viewport.toggleDual();
+      if (shortcut === 'view' && document) viewport.cycleMode();
       if (shortcut === 'pan-hold' && !heldTool.current) { heldTool.current = tool; setTool('pan'); }
     };
     const restoreTool = () => { if (heldTool.current) { setTool(heldTool.current); heldTool.current = null; } };
@@ -498,10 +691,12 @@ export default function App() {
   const chooseFolder = () => { appendImport.current = false; folderInput.current?.click(); };
   const addPages = () => { appendImport.current = true; fileInput.current?.click(); };
   const addFolder = () => { appendImport.current = true; folderInput.current?.click(); };
-  const onFiles = (files: File[]) => {
+  const onFiles = (files: File[], options?: { append?: boolean }) => {
     if (!files.length || jobActive) return;
-    const append = appendImport.current;
-    const openingProject = files.length === 1 && files[0].name.toLowerCase().endsWith('.mangaclean');
+    const append = options?.append ?? appendImport.current;
+    const isContainerName = (name: string) => /\.(mangaclean|cbz|zip|pdf)$/i.test(name);
+    const openingProject = !append && files.length === 1 && files[0].name.toLowerCase().endsWith('.mangaclean');
+    const openingContainer = !append && files.length === 1 && isContainerName(files[0].name);
     const discard = Boolean(displayDocument?.dirty);
     if (!append && discard && !window.confirm('Open another project and discard unsaved changes?')) return;
     void action(async () => {
@@ -510,24 +705,20 @@ export default function App() {
       const client = api ?? await connect();
       setApi(client);
       let next: State;
-      if (openingProject) {
-        setOperation('Opening project…');
+      if (openingContainer) {
+        setOperation(openingProject ? 'Opening project…' : `Importing ${files[0].name}…`);
         setOperationProgress(undefined);
         next = await client.upload(files[0], discard);
       } else {
-        const sortedFiles = [...files].sort((a, b) =>
-          ((a as any).webkitRelativePath || a.name).localeCompare(((b as any).webkitRelativePath || b.name), undefined, { numeric: true, sensitivity: 'base' }),
-        );
-        setOperation(`Importing ${sortedFiles.length} images…`);
+        const sortedFiles = naturalSortFiles(files);
+        setOperation(`Importing ${sortedFiles.length} file${sortedFiles.length === 1 ? '' : 's'}…`);
         setOperationProgress(undefined);
         next = await client.uploadPages(sortedFiles, append, discard);
       }
       frames.clearCache();
       // Auto-detect project metadata & thumbnail for real persistent card history
       try {
-        const sortedFiles = [...files].sort((a, b) =>
-          ((a as any).webkitRelativePath || a.name).localeCompare(((b as any).webkitRelativePath || b.name), undefined, { numeric: true, sensitivity: 'base' }),
-        );
+        const sortedFiles = naturalSortFiles(files);
         const firstFile = sortedFiles[0];
         const relPath = (firstFile as any)?.webkitRelativePath || '';
         const folderName = relPath.includes('/') ? relPath.split('/')[0] : '';
@@ -539,7 +730,7 @@ export default function App() {
         }
         const rawFolderPath = (firstFile as any)?.path ? ((firstFile as any).path.replace(/\\/g, '/').split('/').slice(0, -1).join('/') || (firstFile as any).path) : '';
         let coverImage: string | undefined = (firstFile as any)?.path;
-        if (!coverImage) {
+        if (!coverImage && /\.(png|jpe?g|webp)$/i.test(firstFile.name)) {
           coverImage = await createThumbnailDataUrl(firstFile);
         }
         if (bindingProjectIdRef.current) {
@@ -590,19 +781,34 @@ export default function App() {
   };
   const switchPage = (id: string) => {
     if (!api || jobActive || (busy && !navigation.running)) return;
+    const currentChapter = chapterRef.current;
+    const clickedRow = currentChapter?.pages.find(p => p.id === id);
+    const hasWarmFrame = Boolean(currentChapter && clickedRow && frames.peek(id, `${currentChapter.id}:${clickedRow.revision}`));
+    if (hasWarmFrame) viewport.reset();
     setPendingPageId(id);
     let flushed = false;
     const load = () => navigation.request(id, async (target, current) => {
+      const chapterNow = chapterRef.current;
+      const targetRow = chapterNow?.pages.find(p => p.id === target);
+      const targetWarm = Boolean(chapterNow && targetRow && frames.peek(target, `${chapterNow.id}:${targetRow.revision}`));
+      if (chapterNow && targetRow && !targetWarm) {
+        const expectedKey = `${chapterNow.id}:${targetRow.revision}`;
+        const skipWorking = !targetRow.cleaned && targetRow.revision === 0;
+        void frames.preload(api, target, expectedKey, { skipWorking }).catch(() => false);
+      }
       if (!flushed) { await flushEdits(); flushed = true; }
-      const next = await api.post<State>(`/v1/pages/${target}/activate`);
+      const rawNext = await api.activatePage(target);
+      const next = mergeChapterThumbnails(chapterRef.current, rawNext);
       if (next.document?.pageId !== target) throw new Error('Backend returned a different page. Retry navigation.');
-      if (current()) await refresh(api,true,next,()=>{resetSelection();viewport.reset();},false,true);
+      if (current()) await refresh(api,true,next,()=>{resetSelection(); if (!targetWarm) viewport.reset();},false,true);
     });
     const runNavigation = async () => {
       try {
         await load();
       } catch (reason) {
-        setApi(null);
+        if (!(reason instanceof ApiError) || reason.reconnectable) {
+          setApi(null);
+        }
         reportError(reason);
       } finally {
         setPendingPageId(null);
@@ -632,7 +838,7 @@ export default function App() {
     void action(async () => {
       const config = await api.get<TranslationSettings>('/v1/translation/capabilities');
       if (!config.configured) {
-        setSettings('gemini-key');
+        setSettings({ section: 'translation', needsGeminiKey: true });
         return;
       }
       await flushEdits(); setPreview(null); setMaskUrl(null);
@@ -651,6 +857,62 @@ export default function App() {
       setActiveTextId(null);
       resetSelection();
       await refresh(api, true, next, undefined, true);
+    });
+  };
+  const deletePage = (pageId: string) => {
+    if (!api || busy || jobActive || !state.chapter || state.chapter.pages.length <= 1) return;
+    const deletingActive = pageId === (pendingPageId ?? state.chapter.activePageId);
+    void action(async () => {
+      await flushEdits();
+      await typography.abandon();
+      const next = await api.post<State>(`/v1/pages/${encodeURIComponent(pageId)}/delete`);
+      frames.clearCache();
+      setQueuedPages(previous => {
+        if (!previous.has(pageId)) return previous;
+        const updated = new Set(previous);
+        updated.delete(pageId);
+        return updated;
+      });
+      setApprovedMap(previous => {
+        if (!(pageId in previous)) return previous;
+        const updated = { ...previous };
+        delete updated[pageId];
+        return updated;
+      });
+      await refresh(api, deletingActive, next, deletingActive ? () => { resetSelection(); viewport.reset(); } : undefined, deletingActive);
+      setSaveNotice('Halaman berhasil dihapus.');
+    }, 'Menghapus halaman…');
+  };
+  const deletePages = (ids: string[]) => {
+    if (!api || busy || jobActive || !state.chapter || !ids.length || state.chapter.pages.length - ids.length < 1) return;
+    const activeId = pendingPageId ?? state.chapter.activePageId;
+    const deletingActive = Boolean(activeId && ids.includes(activeId));
+    void action(async () => {
+      await flushEdits();
+      await typography.abandon();
+      const next = await api.deletePages(ids);
+      frames.clearCache();
+      setQueuedPages(previous => {
+        const updated = new Set(previous);
+        ids.forEach(id => updated.delete(id));
+        return updated;
+      });
+      setApprovedMap(previous => {
+        const updated = { ...previous };
+        ids.forEach(id => delete updated[id]);
+        return updated;
+      });
+      await refresh(api, deletingActive, next, deletingActive ? () => { resetSelection(); viewport.reset(); } : undefined, deletingActive);
+      setSaveNotice(`${ids.length} halaman berhasil dihapus.`);
+    }, 'Menghapus halaman terpilih…');
+  };
+  const reorderPages = (ids: string[]) => {
+    if (!api || busy || jobActive || !state.chapter) return;
+    void action(async () => {
+      await flushEdits();
+      const next = await api.reorderPages(ids);
+      await refresh(api, false, next);
+      setSaveNotice('Urutan halaman diperbarui.');
     });
   };
   const deleteActiveBubble = () => {
@@ -713,6 +975,22 @@ export default function App() {
     if (!api || !document || busy || running) return;
     const clamped = clampPoints(points);
     if (!clamped.length) return;
+    if (tool === 'heal-touchup') {
+      void action(async () => {
+        await flushEdits();
+        await api.post('/v1/healing/direct', {
+          pageId: document.pageId,
+          mode: 'touchup',
+          radius: brushRadius,
+          points: clamped,
+          color: pureColor,
+          protectBorder: protectBubbleBorder,
+          autoSample: true,
+        });
+        await refresh(api, true);
+      }, null);
+      return;
+    }
     if (tool === 'heal-pure' || tool === 'heal-restore') {
       void action(async () => {
         await flushEdits();
@@ -828,6 +1106,39 @@ export default function App() {
       setSaveNotice(`Exported verified ${kind.toUpperCase()} archive (.zip).`);
     }, 'Preparing ZIP archive…');
   };
+  const exportChapterCbz = (kind: 'png' | 'jpeg') => {
+    if (!api || !document) return;
+    const scope = state.chapter && state.chapter.pages.length > 1 ? 'chapter' : 'page';
+    void action(async () => {
+      await flushEdits();
+      await api.exportCbz(kind, scope);
+      setSaveNotice('Exported comic book archive (.cbz).');
+    }, 'Preparing .CBZ archive…');
+  };
+  const exportChapterPdf = (scope: 'page' | 'chapter') => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      await api.exportPdf(scope);
+      setSaveNotice('Exported PDF document (.pdf).');
+    }, 'Preparing .PDF document…');
+  };
+  const exportKritaOra = (scope: 'page' | 'chapter') => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      await api.exportKrita(scope);
+      setSaveNotice(scope === 'chapter' ? 'Exported Krita layered archive (.zip).' : 'Exported Krita layered file (.ora).');
+    }, 'Building Krita layers (.ora)…');
+  };
+  const exportLayeredPsd = (scope: 'page' | 'chapter') => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      await api.exportPsd(scope);
+      setSaveNotice(scope === 'chapter' ? 'Exported layered PSD archive (.zip).' : 'Exported layered .PSD file.');
+    }, 'Building layered .PSD…');
+  };
   const changeComposition = (settings: PageComposition) => {
     if (!api || !document || busy || running || regionGesture) return;
     void action(async () => {
@@ -854,18 +1165,49 @@ export default function App() {
     if (!api || !(direction === 'undo' ? document?.canUndo : document?.canRedo) || busy || running) return;
     void action(async () => {
       await flushEdits();
+      const prevW = document?.width;
+      const prevH = document?.height;
       const next = await api.post<State>(`/v1/${direction}`);
       setPreview(null); setMaskUrl(null);
       if (tool.startsWith('mask-')) setTool('select');
-      await refresh(api, next.imagesChanged !== false, next, undefined, true);
+      const dimsChanged = Boolean(next.sourceChanged) || (next.document != null && (next.document.width !== prevW || next.document.height !== prevH));
+      if (dimsChanged) frames.clearCache();
+      await refresh(api, next.imagesChanged !== false || dimsChanged, next, undefined, !dimsChanged);
     });
   };
   const undo = () => stepHistory('undo');
   const redo = () => stepHistory('redo');
+  const undoManualBridge = (batchId: string) => {
+    if (!api || busy || running) return;
+    void action(async () => {
+      const next = await api.post<State>('/v1/translation/manual/undo', { batchId });
+      setManualBridgeToast(null);
+      await refresh(api, false, next, undefined, true);
+    });
+  };
+  const handleManualBridgeApplied = (receipt: ManualBridgeApplyReceipt) => {
+    if (api && receipt.state) {
+      void refresh(api, false, receipt.state, undefined, true);
+    }
+    setManualBridgeToast({
+      batchId: receipt.batchId,
+      appliedCount: receipt.appliedCount,
+      skippedExistingCount: receipt.skippedExistingCount,
+    });
+  };
+  useEffect(() => {
+    if (!manualBridgeToast) return;
+    const timer = window.setTimeout(() => setManualBridgeToast(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [manualBridgeToast]);
   const activateTool = (next: Tool) => {
     if (((next === 'manual' || next === 'text') && (!document || !api || busy || running)) || (next.startsWith('mask-') && (!preview || busy || running)) || (next === 'mask-add' && preview?.textRegionId)) return;
     setTool(next);
     if (next === 'manual' || next === 'text') { setPreview(null); setMaskUrl(null); setRightCollapsed(false); }
+    if (next === 'heal-brush' && api && !lamaWarmedRef.current) {
+      lamaWarmedRef.current = true;
+      void api.post('/v1/healing/warmup', {}).catch(() => { lamaWarmedRef.current = false; });
+    }
   };
   const selectFromScript = (id: string, multi: boolean) => {
     setActiveLayer('bubble');
@@ -912,7 +1254,16 @@ export default function App() {
       const region = rect ? null : activeText;
       const bubble = rect ? null : active;
       const area = rect ?? region?.rect ?? bubble?.rect ?? [Math.max(0, Math.floor((document.width-240)/2)), Math.max(0, Math.floor((document.height-160)/2)), Math.min(240, document.width), Math.min(160, document.height)];
-      const result = await api.post<State>('/v1/dialogues', { x: area[0], y: area[1], width: area[2], height: area[3], text: value, source_region_id: region?.id ?? null, bubble_id: region?.bubbleId ?? bubble?.id ?? null });
+      const result = await api.post<State>('/v1/dialogues', {
+        ...defaultSpeechLettering(area[2], area[3], document.width, document.height),
+        x: area[0],
+        y: area[1],
+        width: area[2],
+        height: area[3],
+        text: value,
+        source_region_id: region?.id ?? null,
+        bubble_id: region?.bubbleId ?? bubble?.id ?? null,
+      });
       const created = result.document?.dialogues.find(text => !document.dialogues?.some(old => old.id === text.id));
       setState(result); if (created) editDialogue(created.id);
     });
@@ -939,6 +1290,7 @@ export default function App() {
     const requestPromise = (async (): Promise<Dialogue | null> => {
       try {
         const result = await api.post<State>('/v1/dialogues', {
+          ...defaultSpeechLettering(area[2], area[3], document.width, document.height),
           x: area[0],
           y: area[1],
           width: area[2],
@@ -984,49 +1336,105 @@ export default function App() {
     for (const b of document.bubbles) {
       if (b.excluded) { map[b.id] = 'excluded'; continue; }
       const d = document.dialogues?.find(item => item.bubble_id === b.id);
-      const render = d ? typography.getSnapshot().layers[d.id] : undefined;
+      const render = d ? typographyLive.layers[d.id] : undefined;
       if (render?.overflow) { map[b.id] = 'error'; continue; }
       if (approvedBubbles.has(b.id)) { map[b.id] = 'done'; continue; }
       if (d?.text?.trim() || b.cleaning === 'Cleaned') { map[b.id] = 'draft'; continue; }
       map[b.id] = 'raw';
     }
     return map;
-  }, [document, approvedBubbles, typography]);
+  }, [document, approvedBubbles, typographyLive.layers]);
 
   const cycleBubble = (offset: 1 | -1) => {
-    if (!document || !document.bubbles.length) return;
+    if (!document) return;
     const validBubbles = document.bubbles.filter(b => !b.excluded);
-    if (!validBubbles.length) return;
-    const currentIndex = active ? validBubbles.findIndex(b => b.id === active.id) : -1;
-    const nextIndex = currentIndex < 0
-      ? (offset > 0 ? 0 : validBubbles.length - 1)
-      : (currentIndex + offset + validBubbles.length) % validBubbles.length;
-    const target = validBubbles[nextIndex];
-    if (target) {
-      selectFromScript(target.id, false);
-      const [bx, by, bw, bh] = target.rect;
-      viewport.update({
-        pan: {
-          x: bx + bw / 2 - document.width / 2,
-          y: by + bh / 2 - document.height / 2,
-        }
-      });
-      requestAnimationFrame(() => {
-        const input = window.document.getElementById('typography-text') as HTMLTextAreaElement | null;
-        if (input) {
-          input.focus();
-          input.setSelectionRange(input.value.length, input.value.length);
-        }
-      });
+    if (detectionMode === 'bubble' && validBubbles.length) {
+      const currentIndex = active ? validBubbles.findIndex(b => b.id === active.id) : -1;
+      const nextIndex = currentIndex < 0
+        ? (offset > 0 ? 0 : validBubbles.length - 1)
+        : (currentIndex + offset + validBubbles.length) % validBubbles.length;
+      const target = validBubbles[nextIndex];
+      if (target) {
+        selectFromScript(target.id, false);
+        const [bx, by, bw, bh] = target.rect;
+        viewport.update({
+          pan: {
+            x: bx + bw / 2 - document.width / 2,
+            y: by + bh / 2 - document.height / 2,
+          }
+        });
+        requestAnimationFrame(() => {
+          const input = window.document.getElementById('typography-text') as HTMLTextAreaElement | null;
+          if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }
+        });
+      }
+      return;
+    }
+
+    const orderedRegions = activeOrderIds
+      .map(id => document.textRegions.find(r => r.id === id))
+      .filter((r): r is TextRegion => Boolean(r));
+    const orderedDialogues = orderedRegions.length ? [] : (document.dialogues ?? []);
+    if (orderedRegions.length) {
+      const currentRegionId = activeText?.id ?? activeDialogue?.source_region_id ?? null;
+      const currentIndex = currentRegionId ? orderedRegions.findIndex(r => r.id === currentRegionId) : -1;
+      const nextIndex = currentIndex < 0
+        ? (offset > 0 ? 0 : orderedRegions.length - 1)
+        : (currentIndex + offset + orderedRegions.length) % orderedRegions.length;
+      const target = orderedRegions[nextIndex];
+      if (target) {
+        const linkedDlg = document.dialogues?.find(d => d.source_region_id === target.id);
+        if (linkedDlg) selectDialogue(linkedDlg.id);
+        else selectTextRegion(target.id);
+        const [rx, ry, rw, rh] = target.rect;
+        viewport.update({
+          pan: {
+            x: rx + rw / 2 - document.width / 2,
+            y: ry + rh / 2 - document.height / 2,
+          },
+        });
+        requestAnimationFrame(() => {
+          const input = window.document.getElementById('typography-text') as HTMLTextAreaElement | null;
+          if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }
+        });
+      }
+    } else if (orderedDialogues.length) {
+      const currentIndex = activeDialogue ? orderedDialogues.findIndex(d => d.id === activeDialogue.id) : -1;
+      const nextIndex = currentIndex < 0
+        ? (offset > 0 ? 0 : orderedDialogues.length - 1)
+        : (currentIndex + offset + orderedDialogues.length) % orderedDialogues.length;
+      const target = orderedDialogues[nextIndex];
+      if (target) {
+        selectDialogue(target.id);
+        viewport.update({
+          pan: {
+            x: target.x + target.width / 2 - document.width / 2,
+            y: target.y + target.height / 2 - document.height / 2,
+          },
+        });
+        requestAnimationFrame(() => {
+          const input = window.document.getElementById('typography-text') as HTMLTextAreaElement | null;
+          if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }
+        });
+      }
     }
   };
 
   const approveAndAdvance = () => {
-    if (!active || !document) return;
-    const bubbleId = active.id;
+    const targetId = active?.id ?? activeText?.id ?? activeDialogue?.id;
+    if (!targetId || !document) return;
     setApprovedMap(prev => {
       const set = new Set(prev[currentPageId] ?? []);
-      set.add(bubbleId);
+      set.add(targetId);
       return { ...prev, [currentPageId]: set };
     });
     if (newDialogue.trim() && !activeDialogue) {
@@ -1052,22 +1460,28 @@ export default function App() {
     const ids = new Set<string>();
     if (!document?.dialogues?.length) return ids;
     const bubbleById = new Map(document.bubbles.map(b => [b.id, b]));
-    const regionById = new Map(document.textRegions.map(r => [r.id, r]));
     for (const rawDlg of document.dialogues) {
       const d = typographyLive.drafts[rawDlg.id] ?? rawDlg;
       if (!d.visible || !d.text.trim()) continue;
-      const parentBubble = d.bubble_id ? bubbleById.get(d.bubble_id) : undefined;
-      const parentRegion = d.source_region_id ? regionById.get(d.source_region_id) : undefined;
-      const boxW = parentBubble ? parentBubble.rect[2] : parentRegion ? parentRegion.rect[2] : d.width;
-      const boxH = parentBubble ? parentBubble.rect[3] : parentRegion ? parentRegion.rect[3] : d.height;
-      if (evaluateDialogueOverflow(d, boxW, boxH).isOverflowing) {
+      const isLive = Boolean(typographyLive.drafts[rawDlg.id] || typographyLive.loading[rawDlg.id]);
+      const layer = typographyLive.layers[d.id];
+      let overflowing: boolean;
+      if (!isLive && layer) {
+        overflowing = Boolean(layer.overflow);
+      } else {
+        const parentBubble = d.bubble_id && d.auto_fit ? bubbleById.get(d.bubble_id) : undefined;
+        const boxW = parentBubble ? parentBubble.rect[2] : d.width;
+        const boxH = parentBubble ? parentBubble.rect[3] : d.height;
+        overflowing = evaluateDialogueOverflow(d, boxW, boxH).isOverflowing;
+      }
+      if (overflowing) {
         if (d.bubble_id) ids.add(d.bubble_id);
         if (d.source_region_id) ids.add(d.source_region_id);
         ids.add(d.id);
       }
     }
     return ids;
-  }, [document, typographyLive.drafts]);
+  }, [document, typographyLive.drafts, typographyLive.layers, typographyLive.loading]);
 
   const activeOrderIds = useMemo(() => {
     if (!document) return [] as string[];
@@ -1086,10 +1500,10 @@ export default function App() {
 
   const readingOrderMap = useMemo(() => {
     const map: Record<string, number> = {};
-    const order = document?.readingOrder ?? [];
+    const order = cachedPreview?.readingOrder ?? document?.readingOrder ?? [];
     order.forEach((id, idx) => { map[id] = idx + 1; });
     return map;
-  }, [document?.readingOrder]);
+  }, [cachedPreview?.readingOrder, document?.readingOrder]);
 
   const reorderOrderMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1104,12 +1518,13 @@ export default function App() {
 
   const selectedBoxBounds = useMemo<[number, number] | null>(() => {
     if (!activeDialogue || !document) return null;
-    const bubble = activeDialogue.bubble_id ? document.bubbles.find(b => b.id === activeDialogue.bubble_id) : undefined;
+    const liveSelected = typographyLive.drafts[activeDialogue.id] ?? activeDialogue;
+    const bubble = liveSelected.bubble_id && liveSelected.auto_fit
+      ? document.bubbles.find(b => b.id === liveSelected.bubble_id)
+      : undefined;
     if (bubble) return [bubble.rect[2], bubble.rect[3]];
-    const region = activeDialogue.source_region_id ? document.textRegions.find(r => r.id === activeDialogue.source_region_id) : undefined;
-    if (region) return [region.rect[2], region.rect[3]];
-    return [activeDialogue.width, activeDialogue.height];
-  }, [activeDialogue, document]);
+    return [liveSelected.width, liveSelected.height];
+  }, [activeDialogue, document, typographyLive.drafts]);
 
   const canMergeBoxes = detectionMode === 'text' ? selectedTextIds.size >= 2 : selected.size >= 2;
   const canSplitBox = detectionMode === 'text' ? (selectedTextIds.size === 1 || (selectedTextIds.size === 0 && Boolean(activeTextId))) : selected.size === 1;
@@ -1181,7 +1596,6 @@ export default function App() {
       const route = detectionMode === 'text' ? '/v1/text-regions/merge' : '/v1/bubbles/merge';
       const res = await api.post<State & { mergedId: string }>(route, { pageId: document.pageId, ids });
       setState(res);
-      await applyAutoFitBatch(api, setState);
       if (detectionMode === 'text') {
         setSelectedTextIds(new Set([res.mergedId]));
         setActiveTextId(res.mergedId);
@@ -1212,7 +1626,6 @@ export default function App() {
       const route = detectionMode === 'text' ? '/v1/text-regions/split' : '/v1/bubbles/split';
       const res = await api.post<State & { splitIds: string[]; focusId: string }>(route, { pageId: document.pageId, id: targetId });
       setState(res);
-      await applyAutoFitBatch(api, setState);
       const focusId = res.focusId || res.splitIds?.[1] || res.splitIds?.[0];
       if (focusId) {
         if (detectionMode === 'text') {
@@ -1239,6 +1652,23 @@ export default function App() {
     });
   };
 
+  const autoFitActiveDialogue = async () => {
+    if (!api || !document) return;
+    if (!activeDialogue) {
+      setSaveNotice('Select or type dialogue text first to Auto-Fit inside the bubble.');
+      return;
+    }
+    setExpandBusy(true);
+    try {
+      const message = await typography.fitInsideBubble(activeDialogue.id);
+      if (message) setSaveNotice(message);
+    } catch (reason) {
+      reportError(reason);
+    } finally {
+      setExpandBusy(false);
+    }
+  };
+
   const expandSelectedBox = async () => {
     if (!api || !document) return;
     const bubbleTarget = activeDialogue?.bubble_id ?? (detectionMode === 'bubble' && selected.size === 1 ? [...selected][0] : null);
@@ -1251,8 +1681,7 @@ export default function App() {
         const route = bubbleTarget ? `/v1/bubbles/${bubbleTarget}/expand` : `/v1/text-regions/${regionTarget}/expand`;
         const next = await api.post<State>(route, { pageId: document.pageId, paddingRatio: 0.15 });
         setState(next);
-        await applyAutoFitBatch(api, setState);
-        setSaveNotice('Expanded bounding box by 15% and refitted font.');
+        setSaveNotice('Expanded bounding box by 15%.');
       });
     } finally {
       setExpandBusy(false);
@@ -1283,90 +1712,221 @@ export default function App() {
   };
 
   const currentTextNumber = activeText && document ? Math.max(1, document.textRegions.indexOf(activeText) + 1) : null;
-  const inspectorItemLabel = active && currentBubbleNumber !== null
-    ? `Bubble #${String(currentBubbleNumber).padStart(2, '0')}`
+  const activeBadgeLabel = active && currentBubbleNumber !== null
+    ? `#${String(currentBubbleNumber).padStart(2, '0')}`
     : currentTextNumber !== null
-      ? `Text #${String(currentTextNumber).padStart(2, '0')}`
-      : activeDialogue
-        ? 'Box'
-        : 'Inspector';
+      ? `#${String(currentTextNumber).padStart(2, '0')}`
+      : activeDialogue && document
+        ? `#${String(Math.max(1, document.dialogues.findIndex(d => d.id === activeDialogue.id) + 1)).padStart(2, '0')}`
+        : '—';
+
+  const applyTypographyPreset = (slot: 1 | 2 | 3 | 4 | 5) => {
+    setActivePresetSlot(slot);
+    const preset = TYPOGRAPHY_PRESETS.find(p => p.slot === slot);
+    if (!preset || !activeDialogue) return;
+    const base = typographyLive.drafts[activeDialogue.id] ?? activeDialogue;
+    typography.edit(activeDialogue.id, {
+      ...preset.patch,
+      style: { ...base.style, ...preset.style },
+    });
+    void typography.flush().catch(() => {});
+  };
+
+  const overflowEntries = useMemo(() => {
+    if (!document?.dialogues?.length) return [] as Array<{ id: string; label: string; dialogue: Dialogue }>;
+    const list: Array<{ id: string; label: string; dialogue: Dialogue }> = [];
+    document.dialogues.forEach((d, idx) => {
+      const hit = overflowIds.has(d.id) || (d.bubble_id && overflowIds.has(d.bubble_id)) || (d.source_region_id && overflowIds.has(d.source_region_id));
+      if (!hit) return;
+      const bIdx = d.bubble_id ? document.bubbles.findIndex(b => b.id === d.bubble_id) : -1;
+      const num = bIdx >= 0 ? bIdx + 1 : idx + 1;
+      list.push({ id: d.id, label: `#${String(num).padStart(2, '0')}`, dialogue: d });
+    });
+    return list;
+  }, [document, overflowIds]);
+
+  const jumpToOverflowEntry = (entry: { id: string; label: string; dialogue: Dialogue }) => {
+    if (!document) return;
+    if (stage === 'qa' || stage === 'clean') handleStageChange('typeset');
+    selectDialogue(entry.dialogue.id);
+    setShowTypography(true);
+    setShowSelection(true);
+    viewport.update({
+      pan: {
+        x: entry.dialogue.x + entry.dialogue.width / 2 - document.width / 2,
+        y: entry.dialogue.y + entry.dialogue.height / 2 - document.height / 2,
+      },
+    });
+    requestAnimationFrame(() => window.document.getElementById('typography-text')?.focus());
+  };
+
+  const jumpToNextOverflow = () => {
+    if (!overflowEntries.length) return;
+    const curIdx = activeDialogue ? overflowEntries.findIndex(e => e.id === activeDialogue.id) : -1;
+    const next = overflowEntries[(curIdx + 1) % overflowEntries.length];
+    if (next) jumpToOverflowEntry(next);
+  };
+
+  const handleStageChange = (next: WorkspaceStage) => {
+    setStage(next);
+    if (next === 'clean') {
+      setPcdStage('cleaned');
+      viewport.update({ mode: 'onion', peek: false });
+    } else if (next === 'translate' || next === 'typeset') {
+      setPcdStage('final');
+      const preferSplit = typeof window === 'undefined' || window.innerWidth >= 1280;
+      viewport.update({ mode: preferSplit ? 'dual' : 'single', peek: false });
+      if (tool.startsWith('heal-') || tool.startsWith('mask-')) setTool('select');
+    }
+  };
+
+  const pageStats = useMemo<Record<string, PageRailStat>>(() => {
+    const map: Record<string, PageRailStat> = {};
+    const chapterPages = state.chapter?.pages ?? [];
+    for (const p of chapterPages) {
+      const isActivePage = document && p.id === document.pageId;
+      if (isActivePage) {
+        const activeBubbles = document.bubbles.filter(b => !b.excluded);
+        const total = activeBubbles.length || document.textRegions.length || document.dialogues.length;
+        const approvedSet = approvedMap[p.id];
+        const translatedCount = document.dialogues.filter(d => d.text.trim().length > 0).length;
+        const done = Math.min(total, Math.max(approvedSet?.size ?? 0, translatedCount));
+        const cleaned = Boolean(p.cleaned) || activeBubbles.some(b => b.cleaning === 'Cleaned');
+        map[p.id] = { total, done, errors: overflowEntries.length, cleaned };
+      } else {
+        const total = p.bubbles;
+        const approvedCount = approvedMap[p.id]?.size ?? 0;
+        const done = p.translated ? Math.max(total, approvedCount) : approvedCount;
+        map[p.id] = { total, done, errors: 0, cleaned: Boolean(p.cleaned) || total > 0 };
+      }
+    }
+    return map;
+  }, [state.chapter?.pages, document, approvedMap, overflowEntries.length]);
+
+  const chapterChip = useMemo(() => {
+    if (!document) return null;
+    if (stage === 'clean') {
+      const bubbles = document.bubbles.filter(b => !b.excluded);
+      const total = bubbles.length;
+      const cleanedCount = bubbles.filter(b => b.cleaning === 'Cleaned').length;
+      if (total === 0) return { variant: 'warn' as const, label: '0 bubbles detected', title: 'Press D to auto-clean page' };
+      return {
+        variant: cleanedCount >= total ? ('ok' as const) : ('warn' as const),
+        label: `${cleanedCount}/${total} cleaned`,
+        title: 'Bubbles cleaned on active page',
+      };
+    }
+    if (stage === 'qa' && state.chapter?.pages?.length) {
+      const allPagesList = state.chapter.pages;
+      let totalErrors = 0;
+      let readyPages = 0;
+      for (const p of allPagesList) {
+        const st = pageStats[p.id];
+        if (st?.errors) totalErrors += st.errors;
+        else if (st && ((st.total > 0 && st.done >= st.total) || (p.translated && st.total === 0))) readyPages += 1;
+      }
+      if (totalErrors > 0) {
+        return { variant: 'err' as const, label: `${totalErrors} ${totalErrors === 1 ? 'error' : 'errors'}`, onClick: jumpToNextOverflow };
+      }
+      return {
+        variant: readyPages >= allPagesList.length ? ('ok' as const) : ('warn' as const),
+        label: `${readyPages}/${allPagesList.length} pages ready`,
+      };
+    }
+    const activeStat = pageStats[document.pageId];
+    const total = activeStat?.total ?? document.bubbles.filter(b => !b.excluded).length;
+    const done = activeStat?.done ?? 0;
+    if (overflowEntries.length > 0) {
+      return {
+        variant: 'err' as const,
+        label: `${done}/${total} · ${overflowEntries.length} overflow`,
+        title: 'Click to jump to overflowing bubble',
+        onClick: jumpToNextOverflow,
+      };
+    }
+    return {
+      variant: total > 0 && done >= total ? ('ok' as const) : ('warn' as const),
+      label: `${done}/${total} approved`,
+    };
+  }, [document, stage, state.chapter?.pages, pageStats, overflowEntries.length]);
 
   const bubbleHeaderNode = (
-    <div className="bubble-header-row">
-      <span className="text-[11px] font-semibold tracking-tight text-[#F3F4F6] truncate">{inspectorItemLabel}</span>
-      <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Box actions">
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }} role="group" aria-label="Box actions">
         <button
           type="button"
-          className="bubble-header-icon-btn"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          className="hf-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           disabled={!api || busy || running || activeOrderIds.length < 2}
           onClick={() => void sortRtlNow()}
           title="Sort RTL"
           aria-label="Sort RTL"
         >
-          <ArrowRightLeft size={13} />
+          <ArrowRightLeft size={14} strokeWidth={1.5} />
         </button>
         <button
           type="button"
-          className="bubble-header-icon-btn"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          className={`hf-icon-btn ${reorderMode ? 'is-active' : ''}`}
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           aria-pressed={reorderMode}
           disabled={!api || busy || running || activeOrderIds.length === 0}
           onClick={() => void toggleReorderMode()}
           title="Reorder Bubbles (O)"
           aria-label="Reorder Bubbles (O)"
         >
-          <ListOrdered size={13} />
+          <ListOrdered size={14} strokeWidth={1.5} />
         </button>
         <button
           type="button"
-          className="bubble-header-icon-btn"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          className="hf-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           disabled={!api || busy || running || !canMergeBoxes}
           onClick={() => void mergeSelectedBoxes()}
           title="Merge Selected (M)"
           aria-label="Merge Selected (M)"
         >
-          <Combine size={13} />
+          <Combine size={14} strokeWidth={1.5} />
         </button>
         <button
           type="button"
-          className="bubble-header-icon-btn"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          className="hf-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           disabled={!api || busy || running || !canSplitBox}
           onClick={() => void splitSelectedBox()}
           title="Split Bubble (S)"
           aria-label="Split Bubble (S)"
         >
-          <SplitSquareHorizontal size={13} />
+          <SplitSquareHorizontal size={14} strokeWidth={1.5} />
         </button>
         <button
           type="button"
-          className="bubble-header-icon-btn"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
+          className="hf-icon-btn"
+          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           disabled={!api || !document || busy || running}
           onClick={() => createDialogue()}
-          title="New Box"
+          title="New Text Box"
           aria-label="New Box"
         >
-          <Plus size={13} />
-        </button>
-        <button
-          type="button"
-          className="bubble-header-icon-btn danger"
-          style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, padding: 0 }}
-          disabled={!api || busy || running || !(active || activeText || activeDialogue)}
-          onClick={() => {
-            if (activeDialogue && !active && !activeText) deleteDialogue(activeDialogue.id);
-            else if (detectionMode === 'text' && activeText) deleteTextRegion(activeText.id);
-            else if (active) deleteActiveBubble();
-          }}
-          title="Delete Box (Del)"
-          aria-label="Delete Box (Del)"
-        >
-          <Trash2 size={13} />
+          <Plus size={14} strokeWidth={1.5} />
         </button>
       </div>
+      <button
+        type="button"
+        className="hf-icon-btn"
+        style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, color: 'var(--status-error)' }}
+        disabled={!api || busy || running || !(active || activeText || activeDialogue)}
+        onClick={() => {
+          if (activeDialogue && !active && !activeText) deleteDialogue(activeDialogue.id);
+          else if (activeText && (detectionMode === 'text' || !active)) deleteTextRegion(activeText.id);
+          else if (active) deleteActiveBubble();
+          else if (activeText) deleteTextRegion(activeText.id);
+          else if (activeDialogue) deleteDialogue(activeDialogue.id);
+        }}
+        title="Delete Box (Del)"
+        aria-label="Delete Box (Del)"
+      >
+        <Trash2 size={14} strokeWidth={1.5} />
+      </button>
     </div>
   );
 
@@ -1386,94 +1946,6 @@ export default function App() {
       setSaveNotice(`Resized ${scope === 'chapter' ? 'all pages' : 'page'} to ${parsedResizeW} × ${parsedResizeH}px.`);
     }, `Resizing ${scope === 'chapter' ? 'all pages' : 'page'}…`);
   };
-  const pageDimensionsNode = document ? (
-    <div className="spot-brush-section flex flex-col gap-2 pt-2 border-t border-[#222633]">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">Dimensions (px)</span>
-        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#1A1E29] border border-[#2A3040] text-[#D0D5DD] tabular-nums">
-          {resizeScopeAll ? 'All Pages' : `${document.width}×${document.height}`}
-        </span>
-      </div>
-      <div className="flex items-end gap-1.5">
-        <label className="flex flex-col gap-1 flex-1 min-w-0 m-0">
-          <span className="text-[9px] font-semibold uppercase tracking-wider text-[#6B7280] text-center">Width</span>
-          <input
-            type="number"
-            aria-label="Page width (px)"
-            min={64}
-            max={12000}
-            value={resizeWidth}
-            disabled={!api || busy || running}
-            onChange={event => {
-              const raw = event.target.value;
-              setResizeWidth(raw);
-              if (lockAspect && document.width > 0) {
-                const n = Number(raw);
-                if (Number.isFinite(n) && n > 0) {
-                  setResizeHeight(String(Math.max(64, Math.min(12000, Math.round((n * document.height) / document.width)))));
-                }
-              }
-            }}
-            className="w-full h-7 px-2 rounded bg-[#14171F] border border-[#2A3040] text-[#F3F4F6] text-[11px] font-semibold text-center tabular-nums"
-          />
-        </label>
-        <button
-          type="button"
-          aria-label="Lock aspect ratio"
-          aria-pressed={lockAspect}
-          disabled={!api || busy || running}
-          onClick={() => setLockAspect(value => !value)}
-          title={lockAspect ? 'Aspect ratio locked (click to unlock)' : 'Aspect ratio unlocked (click to lock)'}
-          className={`h-7 w-7 shrink-0 inline-flex items-center justify-center rounded border transition-colors ${lockAspect ? 'bg-[#E11D48] border-[#E11D48] text-white' : 'bg-[#1A1E29] border-[#2A3040] text-[#8A909E] hover:text-[#F3F4F6]'}`}
-        >
-          {lockAspect ? <Link2 size={12} /> : <Link2Off size={12} />}
-        </button>
-        <label className="flex flex-col gap-1 flex-1 min-w-0 m-0">
-          <span className="text-[9px] font-semibold uppercase tracking-wider text-[#6B7280] text-center">Height</span>
-          <input
-            type="number"
-            aria-label="Page height (px)"
-            min={64}
-            max={12000}
-            value={resizeHeight}
-            disabled={!api || busy || running}
-            onChange={event => {
-              const raw = event.target.value;
-              setResizeHeight(raw);
-              if (lockAspect && document.height > 0) {
-                const n = Number(raw);
-                if (Number.isFinite(n) && n > 0) {
-                  setResizeWidth(String(Math.max(64, Math.min(12000, Math.round((n * document.width) / document.height)))));
-                }
-              }
-            }}
-            className="w-full h-7 px-2 rounded bg-[#14171F] border border-[#2A3040] text-[#F3F4F6] text-[11px] font-semibold text-center tabular-nums"
-          />
-        </label>
-      </div>
-      <div className="control-pair">
-        <button
-          type="button"
-          className={`studio-action ${resizeDirty && resizeValid ? 'primary' : ''}`}
-          disabled={!api || busy || running || !resizeValid || (!resizeDirty && !resizeScopeAll)}
-          onClick={applyPageResize}
-        >
-          Apply
-        </button>
-        <button
-          type="button"
-          className="studio-action"
-          disabled={!api || busy || running || !resizeDirty}
-          onClick={() => {
-            setResizeWidth(String(document.width));
-            setResizeHeight(String(document.height));
-          }}
-        >
-          Reset
-        </button>
-      </div>
-    </div>
-  ) : null;
 
   const applyHealingRemove = () => {
     if (!api || !document || busy || running) return;
@@ -1508,139 +1980,6 @@ export default function App() {
     }, progressLabel);
   };
 
-  const spotBrushControlsNode = (
-    <div className="spot-brush-section flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A909E]">
-          {healEngineMode === 'local' ? 'Spot Clean & Local LaMa' : healEngineMode === 'ai' ? 'Spot Clean & AI Remove' : 'Spot Clean & Smart Remove'}
-        </span>
-        <span className="text-[10px] text-[#6B7280] tabular-nums">{brushRadius} px</span>
-      </div>
-      <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#0E1015] border border-[#222633]" role="group" aria-label="Inpaint Engine">
-        {([
-          { id: 'auto', label: 'Auto' },
-          { id: 'local', label: 'Local' },
-          { id: 'ai', label: 'AI Art' },
-        ] as const).map(opt => (
-          <button
-            key={opt.id}
-            type="button"
-            aria-pressed={healEngineMode === opt.id}
-            onClick={() => setHealEngineMode(opt.id)}
-            title={opt.id === 'local' ? 'Local Manga Structure, Screentone & LaMa ONNX' : opt.id === 'ai' ? 'Gemini AI Lineart Reconstruction' : 'Auto: Local Screentone + AI Lineart on complex areas'}
-            className={`text-[10px] font-semibold py-1 rounded transition-colors ${healEngineMode === opt.id ? 'bg-[#E11D48] text-white' : 'text-[#8A909E] hover:text-[#F3F4F6]'}`}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-      <div className="control-pair">
-        <button
-          type="button"
-          className={`studio-action flex items-center justify-center gap-1.5 ${tool === 'heal-brush' ? 'primary' : ''}`}
-          aria-pressed={tool === 'heal-brush'}
-          disabled={!api || !document || busy || running}
-          onClick={() => {
-            setHealingMode('ai-brush');
-            setHealBrushMode('add');
-            activateTool(tool === 'heal-brush' ? 'select' : 'heal-brush');
-          }}
-          title="Paint purple mask over SFX or artifacts, then click Remove (Shortcut: B)"
-        >
-          <Paintbrush size={12} /> Spot Brush (B)
-        </button>
-        <button
-          type="button"
-          className="studio-action flex items-center justify-center gap-1.5"
-          disabled={!canCleanSelected || busy || running}
-          onClick={clean}
-          title={showTextClean && textCleanGuidance ? textCleanGuidance : 'Re-run inpainting inside the selected region'}
-        >
-          <RotateCcw size={12} /> Re-Clean
-        </button>
-      </div>
-      <div className="flex items-center justify-between gap-1">
-        {[10, 20, 40, 60, 100].map(sz => (
-          <button
-            key={sz}
-            type="button"
-            disabled={!api || !document || busy || running}
-            onClick={() => {
-              setBrushRadius(sz);
-              if (tool !== 'heal-brush') activateTool('heal-brush');
-            }}
-            className={`flex-1 py-1 text-[10px] font-semibold rounded border transition-colors tabular-nums ${brushRadius === sz ? 'bg-[#E11D48] border-[#E11D48] text-white' : 'bg-[#14171F] border-[#262B38] text-[#8A909E] hover:text-[#F3F4F6]'}`}
-          >
-            {sz}
-          </button>
-        ))}
-      </div>
-      <label className="flex flex-col gap-1 text-[11px] text-[#8A909E] m-0">
-        <span>Brush Size: <strong className="text-[#D0D5DD] font-semibold tabular-nums">{brushRadius}px</strong></span>
-        <input
-          type="range"
-          aria-label="Spot brush size"
-          min={4}
-          max={100}
-          value={brushRadius}
-          disabled={!api || !document || busy || running}
-          onChange={event => setBrushRadius(Number(event.target.value))}
-          className="w-full accent-[#E11D48] cursor-pointer"
-        />
-      </label>
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          title="Paint purple SFX mask"
-          aria-label="Purple mask brush"
-          aria-pressed={tool === 'heal-brush' && healBrushMode === 'add'}
-          disabled={!api || !document || busy || running}
-          onClick={() => { setHealBrushMode('add'); activateTool('heal-brush'); }}
-          className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border ${tool === 'heal-brush' && healBrushMode === 'add' ? 'bg-[#A855F7]/25 border-[#A855F7] text-[#E9D5FF]' : 'bg-[#14171F] border-[#262B38] text-[#8A909E]'}`}
-        >
-          <Paintbrush size={13} />
-        </button>
-        <button
-          type="button"
-          title="Erase purple mask"
-          aria-label="Erase healing mask"
-          aria-pressed={tool === 'heal-brush' && healBrushMode === 'erase'}
-          disabled={!api || !document || busy || running}
-          onClick={() => { setHealBrushMode('erase'); activateTool('heal-brush'); }}
-          className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border ${tool === 'heal-brush' && healBrushMode === 'erase' ? 'bg-[#F43F5E]/20 border-[#F43F5E] text-[#FDA4AF]' : 'bg-[#14171F] border-[#262B38] text-[#8A909E]'}`}
-        >
-          <Eraser size={13} />
-        </button>
-        <button
-          type="button"
-          title="Clear purple mask strokes"
-          aria-label="Clear purple mask strokes"
-          disabled={!healingStrokes.length || busy || running}
-          onClick={() => setHealingStrokes([])}
-          className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border bg-[#14171F] border-[#262B38] text-[#8A909E] hover:text-[#F3F4F6] disabled:opacity-40"
-        >
-          <X size={13} />
-        </button>
-        <button
-          type="button"
-          disabled={!api || !document || busy || running || !healingStrokes.some(s => s.mode === 'add')}
-          onClick={applyHealingRemove}
-          className="flex-1 h-8 inline-flex items-center justify-center gap-1.5 rounded bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-40 text-white text-[11px] font-semibold transition-colors"
-          title={healEngineMode === 'local' ? 'Remove masked SFX using Local LaMa ONNX' : healEngineMode === 'ai' ? 'Remove masked SFX using Gemini AI Lineart Reconstruction' : 'Remove masked SFX using Smart Auto (Local LaMa ONNX / Gemini AI)'}
-        >
-          <Sparkles size={12} /> Remove
-        </button>
-      </div>
-      {preview && (
-        <div className="flex flex-col gap-1 pt-1 border-t border-[#222633]">
-          <p className="text-[11px] text-[#8A909E] m-0">Inspect the mask before confirming cleaning.</p>
-          {Array.isArray(preview.analysis.warnings) && preview.analysis.warnings.map((warning, i) => (
-            <p className="warning-note m-0" key={i}>{String(warning)}</p>
-          ))}
-        </div>
-      )}
-    </div>
-  );
   const commitBubbleRect = async (id: string, rect: RegionRect) => {
     if (!api || busy || running) throw new Error('Wait until the editor is ready.');
     setBusy(true); setPreview(null); setMaskUrl(null);
@@ -1675,6 +2014,7 @@ export default function App() {
     const url = await api.image('preview-overlay');
     setPreview(result); setMaskUrl(url); setShowMask(true);
   }); };
+
   const activeJob = jobActive ? state.job : null;
   const operationMessage = activeJob?.message || operation;
   const pages = state.chapter?.pages;
@@ -1686,166 +2026,827 @@ export default function App() {
     return page && canNavigate ? () => switchPage(page.id) : undefined;
   };
 
-  return <TooltipProvider delayDuration={350}><div className={`app density-${density.toLowerCase()}`}>
-    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.mangaclean" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
+  const zenHidden = zenCollapse && isPaintingStroke;
+
+  const verticalToolDockNode = (stage === 'clean' || stage === 'typeset') && document ? (
+    <nav className="hf-vertical-tooldock" aria-label={stage === 'clean' ? 'Clean tools' : 'Typeset quick touch-up tools'} onPointerDown={e => e.stopPropagation()}>
+      <button
+        type="button"
+        className={`hf-dock-tool-btn ${tool === 'select' ? 'is-active' : ''}`}
+        aria-label="Select (V)"
+        aria-pressed={tool === 'select'}
+        title="Select (V)"
+        disabled={!api || busy || running}
+        onClick={() => activateTool('select')}
+      >
+        <MousePointer2 size={18} strokeWidth={1.5} />
+      </button>
+      <button
+        type="button"
+        className={`hf-dock-tool-btn ${tool === 'heal-touchup' ? 'is-active' : ''}`}
+        aria-label="Bubble-Safe Touch-Up Brush (W)"
+        aria-pressed={tool === 'heal-touchup'}
+        title="Bubble-Safe Touch-Up Brush (W) · Instant erase without blocking mask · Alt+Scroll size"
+        disabled={!api || busy || running || Boolean(composition.artwork_locked)}
+        onClick={() => activateTool(tool === 'heal-touchup' ? 'select' : 'heal-touchup')}
+      >
+        <Bandage size={18} strokeWidth={1.5} />
+      </button>
+      {stage === 'clean' && (
+        <>
+          <button
+            type="button"
+            className={`hf-dock-tool-btn ${tool === 'heal-brush' && healBrushMode === 'add' ? 'is-active' : ''}`}
+            aria-label="Spot Brush (B)"
+            aria-pressed={tool === 'heal-brush' && healBrushMode === 'add'}
+            title="Spot Brush (B)"
+            disabled={!api || busy || running}
+            onClick={() => { setHealBrushMode('add'); activateTool('heal-brush'); }}
+          >
+            <Paintbrush size={18} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className={`hf-dock-tool-btn ${tool === 'heal-brush' && healBrushMode === 'erase' ? 'is-active' : ''}`}
+            aria-label="Eraser (E)"
+            aria-pressed={tool === 'heal-brush' && healBrushMode === 'erase'}
+            title="Eraser (E)"
+            disabled={!api || busy || running}
+            onClick={() => { setHealBrushMode('erase'); activateTool('heal-brush'); }}
+          >
+            <Eraser size={18} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className={`hf-dock-tool-btn ${tool === 'manual' ? 'is-active' : ''}`}
+            aria-label="Manual ROI Rect (L)"
+            aria-pressed={tool === 'manual'}
+            title="Manual ROI Rect (L)"
+            disabled={!api || busy || running}
+            onClick={() => activateTool('manual')}
+          >
+            <Lasso size={18} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className="hf-dock-tool-btn"
+            aria-label="Auto-Clean Page (D)"
+            title="Auto-Clean Page (D)"
+            disabled={!canScan}
+            onClick={() => scan('current')}
+          >
+            <Scan size={18} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className="hf-dock-tool-btn"
+            aria-label="Magic Heal (H)"
+            title="Magic Heal / Remove Mask (H)"
+            disabled={!api || busy || running || (!healingStrokes.some(s => s.mode === 'add') && !canCleanSelected)}
+            onClick={applyHealingRemove}
+          >
+            <Wand2 size={18} strokeWidth={1.5} />
+          </button>
+        </>
+      )}
+    </nav>
+  ) : null;
+
+  const liveActiveDialogue = activeDialogue ? (typographyLive.drafts[activeDialogue.id] ?? activeDialogue) : null;
+  const activeSelectionId = active?.id ?? activeText?.id ?? activeDialogue?.id ?? null;
+  const activeSelectionOverflow = Boolean(
+    (active && overflowIds.has(active.id)) ||
+      (activeText && overflowIds.has(activeText.id)) ||
+      (activeDialogue && overflowIds.has(activeDialogue.id)),
+  );
+  const activeSelectionApproved = Boolean(activeSelectionId && approvedBubbles.has(activeSelectionId));
+
+  const onCanvasHudNode =
+    document && (stage === 'typeset' || stage === 'translate') && tool !== 'heal-touchup' && (active || activeText || activeDialogue || manualRect) ? (
+      <OnCanvasHud
+        badgeLabel={activeBadgeLabel}
+        sourceText={activeText ? manualDraft : text}
+        onSourceChange={(activeText || active) ? val => {
+          unapproveActiveBubble();
+          if (activeText) setManualDraft(val);
+          else setText(val);
+        } : undefined}
+        onSourceFocus={() => { sourceFocused.current = true; }}
+        onSourceBlur={() => { sourceFocused.current = false; saveSource(); }}
+        dialogue={activeDialogue}
+        liveDialogue={liveActiveDialogue}
+        liveLayer={activeDialogue ? typographyLive.layers[activeDialogue.id] ?? null : null}
+        session={typography}
+        boxBounds={selectedBoxBounds}
+        isApproved={activeSelectionApproved}
+        isOverflow={activeSelectionOverflow}
+        disabled={!api || busy || running || regionGesture}
+        canPolish={Boolean(api && document && (active || activeText) && !pendingPageId)}
+        polishBusy={translateBusy}
+        expandBusy={expandBusy}
+        canDraftEmpty={Boolean((selected.size === 1 || activeText || manualRect) && !activeDialogue && api)}
+        draftAnchorKey={active?.id ?? activeText?.id ?? (manualRect ? manualRect.join(',') : null)}
+        onEnsureDialogue={ensureDialogueForSelection}
+        onPolish={() => translate(active ? 'bubble' : 'text')}
+        onAutoFit={() => void autoFitActiveDialogue()}
+        onApprove={approveAndAdvance}
+        onTextEdited={unapproveActiveBubble}
+      />
+    ) : null;
+
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const cmds: PaletteCommand[] = [
+      {
+        id: 'auto-clean-page',
+        group: 'Pipeline',
+        title: 'Auto-Clean Page',
+        keywords: 'detect scan inpaint lama',
+        shortcut: 'D',
+        icon: <Scan size={16} strokeWidth={1.5} />,
+        disabled: !canScan,
+        run: () => { setActiveView('workspace'); handleStageChange('clean'); scan('current'); },
+      },
+      {
+        id: 'auto-clean-all',
+        group: 'Pipeline',
+        title: 'Auto-Clean All Pages',
+        keywords: 'batch scan chapter',
+        shortcut: 'Ctrl+Shift+C',
+        icon: <Sparkles size={16} strokeWidth={1.5} />,
+        disabled: !canScan,
+        run: () => { setActiveView('workspace'); scan('all'); },
+      },
+      {
+        id: 'translate-run',
+        group: 'Pipeline',
+        title: detectAll && pageCount > 1 ? 'Translate Chapter' : 'Translate Page',
+        keywords: 'ai ocr gemini openai',
+        shortcut: 'Ctrl+Shift+T',
+        icon: <Languages size={16} strokeWidth={1.5} />,
+        disabled: !api || !document || Boolean(pendingPageId) || busy || jobActive,
+        run: () => { setActiveView('workspace'); translate(detectAll && pageCount > 1 ? 'chapter' : 'page'); },
+      },
+      {
+        id: 'export-studio',
+        group: 'Pipeline',
+        title: 'Open Export Studio',
+        keywords: 'png jpeg cbz pdf psd krita ora',
+        shortcut: 'Ctrl+E',
+        icon: <Download size={16} strokeWidth={1.5} />,
+        disabled: !document || busy || running,
+        run: () => { void flushEdits().then(() => setExportOpen(true), reportError); },
+      },
+      {
+        id: 'save-project',
+        group: 'Pipeline',
+        title: 'Save Project (.mangaclean)',
+        keywords: 'disk save',
+        shortcut: 'Ctrl+S',
+        icon: <Save size={16} strokeWidth={1.5} />,
+        disabled: !document || busy || running,
+        run: () => download('project'),
+      },
+      {
+        id: 'open-files',
+        group: 'Pipeline',
+        title: 'Open Manga Files or Project',
+        keywords: 'import cbz pdf image',
+        shortcut: 'Ctrl+O',
+        icon: <FolderOpen size={16} strokeWidth={1.5} />,
+        disabled: busy || running,
+        run: choose,
+      },
+      {
+        id: 'stage-clean',
+        group: 'View & Typography',
+        title: 'Switch to Clean & Inpaint',
+        keywords: 'curtain wipe spot brush',
+        icon: <Paintbrush size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => { setActiveView('workspace'); handleStageChange('clean'); },
+      },
+      {
+        id: 'stage-translate',
+        group: 'View & Typography',
+        title: 'Switch to Translate',
+        keywords: 'ocr script queue',
+        icon: <Languages size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => { setActiveView('workspace'); handleStageChange('translate'); },
+      },
+      {
+        id: 'stage-typeset',
+        group: 'View & Typography',
+        title: 'Switch to Typeset',
+        keywords: 'font style typography hud',
+        icon: <Type size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => { setActiveView('workspace'); handleStageChange('typeset'); },
+      },
+      {
+        id: 'touchup-brush',
+        group: 'View & Typography',
+        title: 'Bubble-Safe Touch-Up Brush',
+        keywords: 'erase manual ink clean touchup border safe',
+        shortcut: 'W',
+        icon: <Bandage size={16} strokeWidth={1.5} />,
+        disabled: !api || !document || Boolean(composition.artwork_locked),
+        run: () => { setActiveView('workspace'); activateTool('heal-touchup'); },
+      },
+      {
+        id: 'expand-box-15',
+        group: 'View & Typography',
+        title: 'Expand Active Box (+15%)',
+        keywords: 'enlarge bubble resize overflow margin',
+        icon: <Plus size={16} strokeWidth={1.5} />,
+        disabled: !api || !document || expandBusy || (!activeDialogue && selected.size !== 1 && !activeText),
+        run: () => { void expandSelectedBox(); },
+      },
+      {
+        id: 'stage-qa',
+        group: 'View & Typography',
+        title: 'Open QA Lightbox',
+        keywords: 'grid overview review',
+        icon: <LayoutGrid size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => { setActiveView('workspace'); handleStageChange('qa'); },
+      },
+      {
+        id: 'cycle-view',
+        group: 'View & Typography',
+        title: 'Cycle Canvas View (Split / Curtain / Focus)',
+        shortcut: '\\',
+        icon: <Eye size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => viewport.cycleMode(),
+      },
+      {
+        id: 'jump-overflow',
+        group: 'View & Typography',
+        title: overflowEntries.length ? `Jump to Next Overflow (${overflowEntries[0].label})` : 'Jump to Next Overflow',
+        shortcut: 'Ctrl+Shift+N',
+        icon: <AlertTriangle size={16} strokeWidth={1.5} />,
+        disabled: overflowEntries.length === 0,
+        run: jumpToNextOverflow,
+      },
+      {
+        id: 'toggle-rail',
+        group: 'View & Typography',
+        title: leftCollapsed ? 'Show Page Rail' : 'Hide Page Rail',
+        shortcut: 'Ctrl+B',
+        icon: <PanelLeft size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => setLeftCollapsed(v => !v),
+      },
+      {
+        id: 'toggle-inspector',
+        group: 'View & Typography',
+        title: rightCollapsed ? 'Show Right Inspector' : 'Hide Right Inspector',
+        shortcut: 'Ctrl+I',
+        icon: <PanelRight size={16} strokeWidth={1.5} />,
+        disabled: !document,
+        run: () => setRightCollapsed(v => !v),
+      },
+      {
+        id: 'open-settings',
+        group: 'View & Typography',
+        title: 'Open Settings & Engine Preferences',
+        shortcut: 'Ctrl+,',
+        icon: <Settings2 size={16} strokeWidth={1.5} />,
+        run: () => setSettings({ section: 'translation' }),
+      },
+    ];
+
+    if (state.chapter?.pages?.length) {
+      state.chapter.pages.forEach((p, idx) => {
+        cmds.push({
+          id: `page-${p.id}`,
+          group: 'Pages',
+          title: `Page ${String(idx + 1).padStart(2, '0')} · ${p.name}`,
+          keywords: `go jump page ${idx + 1}`,
+          icon: <FileText size={16} strokeWidth={1.5} />,
+          disabled: !canNavigate,
+          run: () => {
+            setActiveView('workspace');
+            if (stage === 'qa') handleStageChange('typeset');
+            switchPage(p.id);
+          },
+        });
+      });
+    }
+    return cmds;
+  }, [api, busy, canNavigate, canScan, detectAll, document, jobActive, leftCollapsed, overflowEntries, pageCount, pendingPageId, rightCollapsed, running, stage, state.chapter?.pages]);
+
+  const activeStatusContext = useMemo(() => {
+    if (!document) return api ? 'Ready' : 'Disconnected';
+    if (tool === 'heal-touchup') {
+      return `Touch-Up · ${brushRadius} px${protectBubbleBorder ? ' · Border Safe' : ''} · Alt+Scroll size`;
+    }
+    if (stage === 'qa') return 'QA Lightbox';
+    if (stage === 'clean') {
+      if (tool === 'heal-brush') return `${healBrushMode === 'erase' ? 'Eraser' : 'Brush'} · ${brushRadius} px`;
+      if (tool === 'manual') return 'Manual ROI Rect';
+      return 'Clean & Inpaint';
+    }
+    if (activeBadgeLabel !== '—') return `Bubble ${activeBadgeLabel}`;
+    return stage === 'translate' ? 'Translate' : 'Typeset';
+  }, [api, document, stage, tool, healBrushMode, brushRadius, protectBubbleBorder, activeBadgeLabel]);
+
+  return <TooltipProvider delayDuration={350}><div
+    className={`app density-${density.toLowerCase()}`}
+    onDragEnter={event => {
+      if (activeView !== 'workspace' || !isExternalFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      workspaceDragDepthRef.current += 1;
+    }}
+    onDragOver={event => {
+      if (activeView !== 'workspace' || !isExternalFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      const overStrip = Boolean(document && (event.target as HTMLElement | null)?.closest?.('.chapter-navigator'));
+      const nextZone = overStrip ? 'pagestrip' : 'canvas';
+      if (workspaceDropZone !== nextZone) setWorkspaceDropZone(nextZone);
+    }}
+    onDragLeave={event => {
+      if (activeView !== 'workspace' || !isExternalFileDrag(event.dataTransfer)) return;
+      workspaceDragDepthRef.current = Math.max(0, workspaceDragDepthRef.current - 1);
+      if (workspaceDragDepthRef.current === 0) setWorkspaceDropZone(null);
+    }}
+    onDrop={event => {
+      if (activeView !== 'workspace' || !isExternalFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      const overStrip = Boolean(document && (event.target as HTMLElement | null)?.closest?.('.chapter-navigator'));
+      workspaceDragDepthRef.current = 0;
+      setWorkspaceDropZone(null);
+      if (busy || jobActive) return;
+      void extractDroppedFiles(event.dataTransfer).then(dropped => {
+        if (dropped.length) onFiles(dropped, { append: overStrip });
+      });
+    }}
+  >
+    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.mangaclean,.cbz,.zip,.pdf" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
     <input ref={folderInput} className="visually-hidden" type="file" multiple {...{webkitdirectory:''}} onChange={event=>{const images=[...event.target.files ?? []].filter(file=>/\.(png|jpe?g|webp)$/i.test(file.name)); if (images.length) onFiles(images); else setError('No PNG, JPEG, or WEBP images were found in that folder.'); event.target.value='';}} />
     {activeView === 'home' ? (
-      <AtelierHomeScreen
-        currentProject={displayDocument}
-        state={state}
-        connected={Boolean(api)}
-        api={api}
-        activeProjectId={activeProjectId}
-        onOpenProject={choose}
-        onOpenFolder={chooseFolder}
-        onNewProject={(details) => {
-          const list = addOrUpdateRecentProject({
-            seriesTitle: details.series,
-            chapterTitle: `Chapter ${details.chapter}`,
-            chapterNumber: parseInt(details.chapter, 10) || 1,
-            sourceLang: details.sourceLang,
-            targetLang: details.targetLang,
-            preset: details.preset,
-            coverImage: details.coverImage,
-            folderPath: details.folderPath || '',
-            pagesCount: details.files?.length || 0,
-            status: 'detected',
-            statusLabel: 'Initialized / Ready',
-            imagePaths: details.files?.map(f => (f as any)?.path || f.name)
-          });
-          const projId = list[0]?.id;
-          if (projId) setActiveProjectId(projId);
-          if (details.files && details.files.length > 0) {
-            bindingProjectIdRef.current = projId || null;
-            onFiles(details.files);
-          } else {
-            bindingProjectIdRef.current = projId || null;
-            setSaveNotice(`Project "${details.series} - Ch. ${details.chapter}" initialized (${details.preset}). Select chapter images.`);
+      <>
+        {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
+        {error && <div className="error-banner" role="alert"><CircleHelp size={17} /><div><span>{error}</span></div>{!api && <button disabled={busy} onClick={reconnect}>Reconnect</button>}<button aria-label="Dismiss error" onClick={() => { setError(''); setExportIssues(null); }}><X size={16} /></button></div>}
+        <AtelierHomeScreen
+          currentProject={displayDocument}
+          state={state}
+          connected={Boolean(api)}
+          api={api}
+          activeProjectId={activeProjectId}
+          activePageThumbnail={originalUrl}
+          onOpenProject={choose}
+          onOpenFolder={chooseFolder}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
+          onOpenQA={() => { setActiveView('workspace'); handleStageChange('qa'); }}
+          onOpenExport={() => { setActiveView('workspace'); void flushEdits().then(() => setExportOpen(true), reportError); }}
+          onNewProject={(details) => {
+            const list = addOrUpdateRecentProject({
+              seriesTitle: details.series,
+              chapterTitle: `Chapter ${details.chapter}`,
+              chapterNumber: parseInt(details.chapter, 10) || 1,
+              sourceLang: details.sourceLang,
+              targetLang: details.targetLang,
+              preset: details.preset,
+              coverImage: details.coverImage,
+              folderPath: details.folderPath || '',
+              pagesCount: details.files?.length || 0,
+              status: 'detected',
+              statusLabel: 'Initialized / Ready',
+              imagePaths: details.files?.map(f => (f as any)?.path || f.name)
+            });
+            const projId = list[0]?.id;
+            if (projId) setActiveProjectId(projId);
+            if (details.files && details.files.length > 0) {
+              bindingProjectIdRef.current = projId || null;
+              onFiles(details.files);
+            } else {
+              bindingProjectIdRef.current = projId || null;
+              setSaveNotice(`Project "${details.series} - Ch. ${details.chapter}" initialized (${details.preset}). Select chapter images.`);
+              chooseFolder();
+            }
+          }}
+          onResumeSession={() => setActiveView('workspace')}
+          onReconnect={reconnect}
+          onSelectProjectCard={async (project) => {
+            if (activeProjectId === project.id && displayDocument) {
+              setActiveView('workspace');
+              return;
+            }
+            if (project.folderPath) {
+              const discard = Boolean(displayDocument?.dirty);
+              if (discard && !window.confirm('Open another project and discard unsaved changes?')) return;
+              void action(async () => {
+                await flushEdits();
+                await typography.abandon();
+                const client = api ?? await connect();
+                setApi(client);
+                setOperation(`Opening ${project.seriesTitle}…`);
+                const next = await client.openPath(project.folderPath!, discard);
+                frames.clearCache();
+                setActiveProjectId(project.id);
+                await refresh(client, true, next, () => {
+                  resetSelection();
+                  setQueuedPages(new Set());
+                  setTool('select');
+                  viewport.reset();
+                  setActiveView('workspace');
+                });
+              }, `Opening ${project.seriesTitle}…`);
+              return;
+            }
+            bindingProjectIdRef.current = project.id;
+            setSaveNotice(`Link raw manga folder to "${project.seriesTitle} - Ch. ${project.chapterNumber}".`);
             chooseFolder();
-          }
-        }}
-        onResumeSession={() => setActiveView('workspace')}
-        onSelectProjectCard={async (project) => {
-          if (activeProjectId === project.id && displayDocument) {
-            setActiveView('workspace');
-            return;
-          }
-          if (project.folderPath) {
-            void action(async () => {
-              await flushEdits();
-              await typography.abandon();
-              const client = api ?? await connect();
-              setApi(client);
-              setOperation(`Opening ${project.seriesTitle}…`);
-              const next = await client.openPath(project.folderPath!, true);
-              frames.clearCache();
-              setActiveProjectId(project.id);
-              await refresh(client, true, next, () => {
-                resetSelection();
-                setQueuedPages(new Set());
-                setTool('select');
-                viewport.reset();
-                setActiveView('workspace');
-              });
-            }, `Opening ${project.seriesTitle}…`);
-            return;
-          }
-          bindingProjectIdRef.current = project.id;
-          setSaveNotice(`Link raw manga folder to "${project.seriesTitle} - Ch. ${project.chapterNumber}".`);
-          chooseFolder();
-        }}
-        onOpenSettings={() => setSettings(true)}
-        onDropFiles={onFiles}
-      />
+          }}
+          activeSettingsSidebar={settings?.fromSidebar ?? null}
+          onOpenSettings={(section, fromSidebar) => setSettings({ section, fromSidebar })}
+          onDropFiles={files => onFiles(files, { append: false })}
+        />
+      </>
     ) : (
       <>
         <StudioHeader
           onHome={() => {
-            syncActiveProjectProgress();
-            setActiveView('home');
+            void flushEdits().catch(() => {}).finally(() => {
+              syncActiveProjectProgress();
+              setActiveView('home');
+            });
           }}
           isHome={false}
+          stage={stage}
+          onStageChange={handleStageChange}
+          chapterTitle={displayDocument?.projectName || displayDocument?.sourceName}
+          chapterChip={chapterChip}
+          onCommandPalette={() => setPaletteOpen(true)}
+          leftCollapsed={leftCollapsed}
+          onToggleLeft={() => setLeftCollapsed(v => !v)}
+          rightCollapsed={rightCollapsed}
+          onToggleRight={() => setRightCollapsed(v => !v)}
           processing={jobActive}
           scanBusy={scanBusy}
           translateBusy={translateBusy}
           document={displayDocument}
           busy={busy || running || regionGesture || Boolean(textEditor)}
-      tools={document && <ToolRail tool={tool} onTool={activateTool} ready={Boolean(api)} hasPreview={Boolean(preview && !preview.textRegionId)} busy={busy || running || regionGesture || Boolean(textEditor)} canPreview={canPreview} cleanHint={headerCleanHint} onPreview={preparePreview} onHealing={() => { setRightCollapsed(false); setHealingMode('ai-brush'); setTool('heal-brush'); }} />}
-      onOpen={choose} onOpenFolder={chooseFolder} onSave={() => download('project')} onExport={() => { void flushEdits().finally(() => setExportOpen(true)); }} onUndo={undo} onRedo={redo} onSettings={() => setSettings(true)}
-      onTranslate={api && document && !pendingPageId ? translate : undefined} onProcess={()=>scan()}
-      onToggleAll={()=>setDetectAll(value=>!value)} detectAll={detectAll && pageCount > 1}
-      pageCount={pageCount} pages={document ? {number:pageIndex + 1,previous:goToAdjacentPage(-1),next:goToAdjacentPage(1)} : undefined}
-      view={document && <ContextToolbar leftCollapsed={leftCollapsed} rightCollapsed={rightCollapsed} onToggleLeft={() => setLeftCollapsed(value => !value)} onToggleRight={() => setRightCollapsed(value => !value)}>
-        <ViewportModeControls controller={viewport} disabled={false} />
-        <label><input type="checkbox" checked={showRulers} onChange={event=>setShowRulers(event.target.checked)} /> Show pixel rulers</label>
-        {state.chapter && queuedPages.size > 0 && <button disabled={!canScan} onClick={()=>scan('selected')}>Process selected pages</button>}
-        <IconButton label={detectionMode === "text" ? "Toggle text boxes" : "Toggle bubble overlays"} active={showBoxes} onClick={() => setShowBoxes(value => !value)}><Layers3 size={16} /></IconButton>
-        <IconButton label="Toggle mask preview" active={showMask} disabled={!maskUrl} onClick={() => setShowMask(value => !value)}><Eye size={16} /></IconButton>
-      </ContextToolbar>}
-      detectionMode={detectionMode} overlayMode={composition.text_mode === 'overlay'} onClean={clean} canScan={canScan} canClean={canCleanSelected} cleanHint={headerCleanHint} />
-    {document && (tool === 'manual' || tool === 'text' || tool.startsWith('mask-')) && <div className="context-toolbar"><div className="context-controls">
-      {(tool === 'manual' || tool === 'text') && <><span className="context-rect">{manualRect ? `Native area: ${manualRect.join(', ')}` : 'Draw a native text rectangle on either canvas'}</span><FeatureBadge>BOX</FeatureBadge></>}
-      {tool.startsWith('mask-') && <><label>Radius <input aria-label="Mask brush radius" type="range" min="1" max="40" value={brushRadius} onChange={event => setBrushRadius(Number(event.target.value))} />{brushRadius}px</label><select aria-label="Preview brush mode" value={tool} onChange={event => activateTool(event.target.value as Tool)}><option value="mask-add">Add to preview mask</option><option value="mask-erase">Erase from preview mask</option></select></>}
-    </div></div>}
-    <main className="workarea">
+          tools={document && <ToolRail tool={tool} onTool={activateTool} ready={Boolean(api)} hasPreview={Boolean(preview && !preview.textRegionId)} busy={busy || running || regionGesture || Boolean(textEditor)} canPreview={canPreview} cleanHint={headerCleanHint} onPreview={preparePreview} onHealing={() => { setRightCollapsed(false); setHealingMode('ai-brush'); setTool('heal-brush'); }} />}
+          onOpen={choose}
+          onOpenFolder={chooseFolder}
+          onSave={() => download('project')}
+          onExport={() => { void flushEdits().then(() => setExportOpen(true), reportError); }}
+          onUndo={undo}
+          onRedo={redo}
+          onSettings={() => setSettings({ section: 'translation' })}
+          onTranslate={api && document && !pendingPageId ? translate : undefined}
+          onProcess={() => scan()}
+          onToggleAll={() => setDetectAll(value => !value)}
+          detectAll={detectAll && pageCount > 1}
+          pageCount={pageCount}
+          pages={document ? { number: pageIndex + 1, previous: goToAdjacentPage(-1), next: goToAdjacentPage(1) } : undefined}
+          view={document && <ContextToolbar leftCollapsed={leftCollapsed} rightCollapsed={rightCollapsed} onToggleLeft={() => setLeftCollapsed(value => !value)} onToggleRight={() => setRightCollapsed(value => !value)}>
+            <ViewportModeControls controller={viewport} disabled={false} />
+            <label><input type="checkbox" checked={showRulers} onChange={event => setShowRulers(event.target.checked)} /> Show pixel rulers</label>
+            {state.chapter && queuedPages.size > 0 && <button disabled={!canScan} onClick={() => scan('selected')}>Process selected pages</button>}
+            <IconButton label={detectionMode === 'text' ? 'Toggle text boxes' : 'Toggle bubble overlays'} active={showBoxes} onClick={() => setShowBoxes(value => !value)}><Layers3 size={16} /></IconButton>
+            <IconButton label="Toggle mask preview" active={showMask} disabled={!maskUrl} onClick={() => setShowMask(value => !value)}><Eye size={16} /></IconButton>
+          </ContextToolbar>}
+          detectionMode={detectionMode}
+          overlayMode={composition.text_mode === 'overlay'}
+          onClean={clean}
+          canScan={canScan}
+          canClean={canCleanSelected}
+          cleanHint={headerCleanHint}
+        />
 
-      {document && !leftCollapsed && (state.chapter ? <ChapterNavigator pendingPageId={pendingPageId} processingPageId={jobActive ? state.job?.currentPageId : null} chapter={state.chapter} selected={queuedPages} expanded={navigatorExpanded} disabled={busy || jobActive} onExpand={()=>setNavigatorExpanded(value=>!value)} onPage={switchPage} onAdd={addPages} onFolder={addFolder} onSelected={(id,checked)=>setQueuedPages(previous=>{const next=new Set(previous);if(checked)next.add(id);else next.delete(id);return next;})} /> : <div className="left-dock-container" style={{width:leftWidth}}><PageNavigator document={document} originalUrl={originalUrl} original={original} working={working} controller={viewport} onCollapse={()=>setLeftCollapsed(true)} onOpen={addPages}/><button disabled={busy || jobActive} onClick={addPages}>Add pages</button></div>)}
-      <div className="canvas-column">
-        {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
-        {error && <div className="error-banner" role="alert"><CircleHelp size={17} /><div><span>{error}</span>{exportIssues && <><p>Halaman {exportIssues.pageNumber}: {exportIssues.pageName}. Proyek tetap dapat disimpan.</p><ul style={{ maxHeight: 160, overflowY: 'auto' }}>{exportIssues.issues.map(issue => <li key={issue.dialogueId}><strong>{issue.dialogueLabel}</strong> · {issue.candidateNumber ? `Candidate ${String(issue.candidateNumber).padStart(2, '0')}` : 'Tanpa kandidat terhubung'}<br />{issue.reason}<br />Requested: {issue.requestedFamily} / {issue.requestedWeight} / {issue.requestedSize}px · Actual: {issue.resolvedFamily ?? 'tidak tersedia'} / {issue.resolvedWeight ?? '—'} / {issue.resolvedSize ?? '—'}px<br /><small>Dialogue ID: {issue.dialogueId} · Bubble ID: {issue.bubbleId ?? '—'}</small><br /><button disabled={busy || running || document?.pageId !== exportIssues.pageId || !document?.dialogues.some(text => text.id === issue.dialogueId)} onClick={() => { const text = document?.dialogues.find(text => text.id === issue.dialogueId); if (!text || document?.pageId !== exportIssues.pageId) return; selectDialogue(text.id); setShowTypography(true); setShowSelection(true); viewport.update({ pan: { x: text.x + text.width / 2 - document.width / 2, y: text.y + text.height / 2 - document.height / 2 } }); }}>Pilih dan perbaiki Dialogue</button></li>)}</ul></>}</div>{!api && !exportIssues && <button disabled={busy} onClick={reconnect}>Reconnect</button>}<button aria-label="Dismiss error" onClick={() => { setError(''); setExportIssues(null); }}><X size={16} /></button></div>}
-        {document ? <QolCanvasContext.Provider value={qolContextValue}><CanvasWorkspace bubbleStatuses={bubbleStatuses} detectionMode={detectionMode} showRulers={showRulers} activeLayer={cachedPreview ? null : activeLayer} pcdStage={pcdStage} onPcdStage={stage => { setPcdStage(stage); if (stage !== 'mask' && !preview) setShowMask(false); }} healingStrokes={cachedPreview ? undefined : healingStrokes} healBrushMode={healBrushMode} typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }} interaction={interaction} editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor} showRegions={showRegions} showSelection={!cachedPreview && showSelection} onEditText={editTextRegion} onDeselect={() => { setActiveLayer(null);setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }} onCommitBubble={commitBubbleRect} onCommitRegion={commitRegionRect} onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }} controller={viewport} original={cachedPreview?.original ?? original} working={cachedPreview?.working ?? working} containers={containers} mask={cachedPreview ? null : mask} width={cachedPreview ? pendingPage!.width : document.width} height={cachedPreview ? pendingPage!.height : document.height} name={cachedPreview ? pendingPage!.name : document.sourceName} bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble=>!bubble.excluded)} textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions} selected={cachedPreview ? emptySelection : selected} selectedTextId={cachedPreview ? null : activeTextId} tool={pendingPageId ? 'select' : tool} brushRadius={brushRadius} showBoxes={showBoxes} showMask={!cachedPreview && showMask} showOriginal={showOriginal} showWorking={showWorking} layerOpacity={layerOpacity} eyedropperActive={eyedropperActive} pureColor={pureColor} onBrushRadiusChange={setBrushRadius} onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }} onBubble={selectFromScript} onRect={handleRectComplete} onBrush={editMask} onText={selectTextRegion} /></QolCanvasContext.Provider> : <div className="empty-workspace"><div className="empty-content"><div className="empty-icon"><MangaCleanLogo size={48} /></div><h1>Open a page to get started</h1><p>Press Ctrl+O, or choose a chapter folder.</p><div className="empty-actions"><button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button><button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button></div><span className="empty-hint">PNG, JPEG, WEBP, or .mangaclean · Processing stays on this computer</span></div></div>}
-      </div>
-      {document && !rightCollapsed && <div className="right-dock-container" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}><InspectorDock document={document} selected={selected} onSelect={selectFromScript} tab="Script" onTab={() => {}} onCollapse={() => setRightCollapsed(true)}>
-        <section className="selection-properties" aria-label="Selected object properties">
-          {active || activeText || activeDialogue || manualRect ? <>
-            {tool === 'manual' && manualRect && <button disabled={!api || busy || jobActive} onClick={addManualBubble}>Add manual bubble region</button>}
-            {active?.manualRegion && <button disabled={!api || busy || jobActive || active.hasAppliedMask} title={active.hasAppliedMask ? 'Undo cleaning before deleting this region' : 'Keep linked text and artwork'} onClick={deleteManualBubble}>Delete manual bubble region</button>}
-            {document && <>{linkedDialogues.length > 1 && <TypographyLayerList session={typography} dialogues={linkedDialogues} selected={activeDialogue?.id ?? null} onSelect={selectDialogue} />}
-              <TypographyControls
-                api={api}
-                session={typography}
-                selected={activeDialogue}
-                disabled={!api || busy || running || regionGesture}
-                onCreate={() => createDialogue()}
-                onDelete={deleteDialogue}
-                bubbleHeader={bubbleHeaderNode}
-                onApprove={approveAndAdvance}
-                boxBounds={selectedBoxBounds}
-                onExpandBox={() => void expandSelectedBox()}
-                expandBusy={expandBusy}
-                canDraftEmptyBubble={Boolean((selected.size === 1 || activeText || manualRect) && !activeDialogue && api)}
-                draftAnchorKey={active?.id ?? activeText?.id ?? (manualRect ? manualRect.join(',') : null)}
-                onEnsureDialogue={ensureDialogueForSelection}
-                spotBrushControls={spotBrushControlsNode}
-                sourceControls={(activeText || active) ? (
-                  <div className="source-field-container">
-                    <label htmlFor="source-ocr-text">Original OCR</label>
-                    <textarea id="source-ocr-text" rows={2} aria-label="Source transcription" value={activeText ? manualDraft : text} onFocus={()=>{sourceFocused.current=true;}} onBlur={()=>{sourceFocused.current=false;saveSource();}} onChange={event => { unapproveActiveBubble(); if (activeText) setManualDraft(event.target.value); else setText(event.target.value); }} disabled={busy || running} placeholder="Original OCR text…" />
-                  </div>
-                ) : null}
-              /></>}
-          </> : <>
-            <TypographyControls
-              api={api}
-              session={typography}
-              selected={null}
-              disabled={true}
-              bubbleHeader={bubbleHeaderNode}
-              onCreate={() => createDialogue()}
-              onDelete={deleteDialogue}
-              sourceControls={null}
-              spotBrushControls={spotBrushControlsNode}
+        {document && (tool === 'manual' || tool === 'text' || tool.startsWith('mask-')) && (
+          <div className="context-toolbar">
+            <div className="context-controls">
+              {(tool === 'manual' || tool === 'text') && <><span className="context-rect">{manualRect ? `Native area: ${manualRect.join(', ')}` : 'Draw a rectangle directly on the canvas'}</span><FeatureBadge>BOX</FeatureBadge></>}
+              {tool.startsWith('mask-') && <><label>Radius <input aria-label="Mask brush radius" type="range" min="1" max="40" value={brushRadius} onChange={event => setBrushRadius(Number(event.target.value))} />{brushRadius}px</label><select aria-label="Preview brush mode" value={tool} onChange={event => activateTool(event.target.value as Tool)}><option value="mask-add">Add to preview mask</option><option value="mask-erase">Erase from preview mask</option></select></>}
+            </div>
+          </div>
+        )}
+
+        {stage === 'qa' && document ? (
+          <main className="workarea hf-workarea" style={{ padding: 0 }}>
+            <QALightbox
+              pages={state.chapter?.pages ?? [{ id: document.pageId, name: document.sourceName, width: document.width, height: document.height, revision: document.revision, dirty: document.dirty, bubbles: document.bubbles.length, cleaned: document.bubbles.some(b => b.cleaning === 'Cleaned'), translated: document.dialogues.some(d => d.text.trim().length > 0) }]}
+              activePageId={document.pageId}
+              pageStats={pageStats}
+              disabled={busy || running}
+              onOpenPage={pageId => {
+                if (state.chapter && pageId !== document.pageId) switchPage(pageId);
+                handleStageChange('typeset');
+              }}
+              onExportChapter={() => { void flushEdits().then(() => setExportOpen(true), reportError); }}
             />
-          </>}
-          {pageDimensionsNode}
-        </section>
-      </InspectorDock><DockResizeHandle side="right" width={rightWidth} minimum={280} maximum={320} onResize={setRightWidth} /></div>}
-    </main>
-    </>
+          </main>
+        ) : (
+          <main className="workarea hf-workarea">
+            {document && !leftCollapsed && !zenHidden && (
+              <div className="left-dock-container hf-left-dock" style={{ width: leftWidth }}>
+                {state.chapter ? (
+                  <ChapterNavigator
+                    pendingPageId={pendingPageId}
+                    processingPageId={jobActive ? state.job?.currentPageId : null}
+                    chapter={state.chapter}
+                    selected={queuedPages}
+                    expanded={navigatorExpanded}
+                    disabled={busy || jobActive}
+                    pageStats={pageStats}
+                    onExpand={() => setNavigatorExpanded(value => !value)}
+                    onPage={switchPage}
+                    onAdd={addPages}
+                    onFolder={addFolder}
+                    onDeletePage={deletePage}
+                    onDeletePages={deletePages}
+                    onReorderPages={reorderPages}
+                    onScanSelected={() => scan('selected')}
+                    onSetSelected={setQueuedPages}
+                    onSelected={(id, checked) => setQueuedPages(previous => { const next = new Set(previous); if (checked) next.add(id); else next.delete(id); return next; })}
+                  />
+                ) : (
+                  <PageNavigator
+                    document={document}
+                    originalUrl={originalUrl}
+                    original={original}
+                    working={working}
+                    controller={viewport}
+                    onCollapse={() => setLeftCollapsed(true)}
+                    onOpen={addPages}
+                  />
+                )}
+                <DockResizeHandle side="left" width={leftWidth} minimum={176} maximum={240} onResize={setLeftWidth} />
+              </div>
+            )}
+
+            <div className={`canvas-column hf-canvas-column${pageSwitchingCold ? ' is-switching' : ''}`}>
+              {pageSwitchingCold && <div className="page-switch-indicator" aria-hidden="true" />}
+              {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
+              {error && <div className="error-banner" role="alert"><CircleHelp size={17} /><div><span>{error}</span>{exportIssues && <><p>Halaman {exportIssues.pageNumber}: {exportIssues.pageName}. Proyek tetap dapat disimpan.</p><ul style={{ maxHeight: 160, overflowY: 'auto' }}>{exportIssues.issues.map(issue => <li key={issue.dialogueId}><strong>{issue.dialogueLabel}</strong> · {issue.candidateNumber ? `Candidate ${String(issue.candidateNumber).padStart(2, '0')}` : 'Tanpa kandidat terhubung'}<br />{issue.reason}<br />Requested: {issue.requestedFamily} / {issue.requestedWeight} / {issue.requestedSize}px · Actual: {issue.resolvedFamily ?? 'tidak tersedia'} / {issue.resolvedWeight ?? '—'} / {issue.resolvedSize ?? '—'}px<br /><small>Dialogue ID: {issue.dialogueId} · Bubble ID: {issue.bubbleId ?? '—'}</small><br /><button disabled={busy || running || document?.pageId !== exportIssues.pageId || !document?.dialogues.some(text => text.id === issue.dialogueId)} onClick={() => { const text = document?.dialogues.find(text => text.id === issue.dialogueId); if (!text || document?.pageId !== exportIssues.pageId) return; handleStageChange('typeset'); selectDialogue(text.id); setShowTypography(true); setShowSelection(true); viewport.update({ pan: { x: text.x + text.width / 2 - document.width / 2, y: text.y + text.height / 2 - document.height / 2 } }); }}>Pilih dan perbaiki Dialogue</button></li>)}</ul></>}</div>{!api && !exportIssues && <button disabled={busy} onClick={reconnect}>Reconnect</button>}<button aria-label="Dismiss error" onClick={() => { setError(''); setExportIssues(null); }}><X size={16} /></button></div>}
+              {document ? (
+                <QolCanvasContext.Provider value={qolContextValue}>
+                  <CanvasWorkspace
+                    bubbleStatuses={bubbleStatuses}
+                    detectionMode={detectionMode}
+                    showRulers={showRulers}
+                    activeLayer={cachedPreview ? null : activeLayer}
+                    pcdStage={pcdStage}
+                    onPcdStage={nextPcd => { setPcdStage(nextPcd); if (nextPcd !== 'mask' && !preview) setShowMask(false); }}
+                    healingStrokes={cachedPreview ? undefined : healingStrokes}
+                    healBrushMode={healBrushMode}
+                    verticalToolDock={verticalToolDockNode}
+                    onCanvasHud={onCanvasHudNode}
+                    onPaintActiveChange={setIsPaintingStroke}
+                    typography={{ session: typography, dialogues: cachedPreview ? [] : document.dialogues ?? [], selected: selectedDialogueId, visible: !cachedPreview && showTypography, coverText: composition.text_mode === 'overlay', onSelect: selectDialogue, onEdit: selectDialogue }}
+                    interaction={interaction}
+                    editable={Boolean(api) && !pendingPageId && !busy && !running && !textEditor}
+                    showRegions={showRegions}
+                    showSelection={!cachedPreview && showSelection}
+                    onEditText={editTextRegion}
+                    onDeselect={() => { setActiveLayer(null); setSelected(new Set()); setSelectedTextIds(new Set()); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); }}
+                    onCommitBubble={commitBubbleRect}
+                    onCommitRegion={commitRegionRect}
+                    onGesture={value => { setRegionGesture(value); if (value) { setSaveNotice(''); setPreview(null); setMaskUrl(null); } }}
+                    controller={viewport}
+                    original={cachedPreview?.original ?? original}
+                    working={cachedPreview?.working ?? working}
+                    containers={containers}
+                    mask={cachedPreview ? null : mask}
+                    width={cachedPreview ? pendingPage!.width : document.width}
+                    height={cachedPreview ? pendingPage!.height : document.height}
+                    name={cachedPreview ? pendingPage!.name : document.sourceName}
+                    bubbles={cachedPreview ? (cachedPreview.bubbles ?? []) : document.bubbles.filter(bubble => !bubble.excluded)}
+                    textRegions={cachedPreview ? cachedPreview.textRegions ?? [] : document.textRegions}
+                    selected={cachedPreview ? emptySelection : selected}
+                    selectedTextId={cachedPreview ? null : activeTextId}
+                    tool={pendingPageId ? 'select' : tool}
+                    brushRadius={brushRadius}
+                    showBoxes={showBoxes}
+                    showMask={!cachedPreview && showMask}
+                    showOriginal={showOriginal}
+                    showWorking={showWorking}
+                    layerOpacity={layerOpacity}
+                    eyedropperActive={eyedropperActive}
+                    pureColor={pureColor}
+                    onBrushRadiusChange={setBrushRadius}
+                    onSampleColor={rgb => { setPureColor(rgb); setEyedropperActive(false); setHealingMode('pure-paint'); setTool('heal-pure'); }}
+                    onBubble={selectFromScript}
+                    onRect={handleRectComplete}
+                    onBrush={editMask}
+                    onText={selectTextRegion}
+                  />
+                </QolCanvasContext.Provider>
+              ) : (
+                <div className="empty-workspace">
+                  <div className="empty-content">
+                    <div className="empty-icon"><MangaCleanLogo size={48} /></div>
+                    <h1>Open a page to get started</h1>
+                    <p>Press Ctrl+O, or choose a chapter folder.</p>
+                    <div className="empty-actions">
+                      <button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button>
+                      <button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button>
+                    </div>
+                    <span className="empty-hint">PNG, JPEG, WEBP, CBZ, ZIP, PDF, or .mangaclean · Processing stays on this computer</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {document && !rightCollapsed && !zenHidden && (
+              <div className="right-dock-container hf-inspector-dock" inert={Boolean(pendingPageId)} style={{ width: rightWidth }}>
+                <InspectorDock document={document} selected={selected} onSelect={selectFromScript} tab="Script" onTab={() => {}} onCollapse={() => setRightCollapsed(true)}>
+                  {stage === 'clean' ? (
+                    <CleanInspector
+                      healEngineMode={healEngineMode}
+                      onHealEngineMode={setHealEngineMode}
+                      canScan={canScan}
+                      scanBusy={scanBusy}
+                      onAutoCleanPage={() => scan('current')}
+                      hasManualStrokes={healingStrokes.some(s => s.mode === 'add')}
+                      onApplyStrokes={applyHealingRemove}
+                      onClearStrokes={() => setHealingStrokes([])}
+                      canReCleanRegion={canCleanSelected}
+                      onReCleanRegion={clean}
+                      healBrushMode={healBrushMode}
+                      onHealBrushMode={mode => { setHealBrushMode(mode); activateTool('heal-brush'); }}
+                      brushRadius={brushRadius}
+                      onBrushRadius={setBrushRadius}
+                      brushHardness={brushHardness}
+                      onBrushHardness={setBrushHardness}
+                      dilation={healingDilation}
+                      onDilation={setHealingDilation}
+                      autoHealOnRelease={autoHealOnRelease}
+                      onAutoHealOnRelease={setAutoHealOnRelease}
+                      protectBorder={protectBubbleBorder}
+                      onProtectBorder={setProtectBubbleBorder}
+                      showMaskOverlay={showMask}
+                      onShowMaskOverlay={next => {
+                        setShowMask(next);
+                        if (next && !maskUrl && api) {
+                          void api.image('mask').then(url => setMaskUrl(url)).catch(() => {});
+                        }
+                      }}
+                      zenCollapse={zenCollapse}
+                      onZenCollapse={setZenCollapse}
+                      layerOpacity={layerOpacity}
+                      onLayerOpacityChange={(key, val) => setLayerOpacity(prev => ({ ...prev, [key]: val }))}
+                      showWorking={showWorking}
+                      onToggleWorking={() => setShowWorking(v => !v)}
+                      artworkLocked={Boolean(composition.artwork_locked)}
+                      onToggleArtworkLock={() => changeComposition({ artwork_locked: !composition.artwork_locked })}
+                      disabled={!api || busy || running}
+                      openCard={cleanAccordion}
+                      onOpenCard={setCleanAccordion}
+                      dimensions={{
+                        width: resizeWidth,
+                        height: resizeHeight,
+                        docWidth: document.width,
+                        docHeight: document.height,
+                        lockAspect,
+                        scopeAll: resizeScopeAll,
+                        valid: resizeValid,
+                        dirty: resizeDirty,
+                        onWidthChange: raw => {
+                          setResizeWidth(raw);
+                          if (lockAspect && document.width > 0) {
+                            const n = Number(raw);
+                            if (Number.isFinite(n) && n > 0) {
+                              setResizeHeight(String(Math.max(64, Math.min(12000, Math.round((n * document.height) / document.width)))));
+                            }
+                          }
+                        },
+                        onHeightChange: raw => {
+                          setResizeHeight(raw);
+                          if (lockAspect && document.height > 0) {
+                            const n = Number(raw);
+                            if (Number.isFinite(n) && n > 0) {
+                              setResizeWidth(String(Math.max(64, Math.min(12000, Math.round((n * document.width) / document.height)))));
+                            }
+                          }
+                        },
+                        onToggleLock: () => setLockAspect(v => !v),
+                        onApply: applyPageResize,
+                        onReset: () => {
+                          setResizeWidth(String(document.width));
+                          setResizeHeight(String(document.height));
+                        },
+                      }}
+                    />
+                  ) : stage === 'translate' ? (
+                    <TranslateInspector
+                      document={document}
+                      detectAll={detectAll}
+                      pageCount={pageCount}
+                      activeBubbleId={active?.id ?? null}
+                      activeTextId={activeTextId}
+                      overflowIds={overflowIds}
+                      approvedIds={approvedBubbles}
+                      translateBusy={translateBusy}
+                      disabled={!api || busy || running || Boolean(pendingPageId)}
+                      includeFreeText={includeFreeText}
+                      onIncludeFreeText={setIncludeFreeText}
+                      onTranslate={translate}
+                      onSelectBubble={id => selectFromScript(id, false)}
+                      onSelectTextRegion={selectTextRegion}
+                      onOpenSettings={() => setSettings({ section: 'translation' })}
+                      onOpenManualBridge={() => setManualBridgeOpen(true)}
+                    />
+                  ) : (
+                    <>
+                      {tool === 'manual' && manualRect && <button disabled={!api || busy || jobActive} onClick={addManualBubble}>Add manual bubble region</button>}
+                      {active?.manualRegion && <button disabled={!api || busy || jobActive || active.hasAppliedMask} title={active.hasAppliedMask ? 'Undo cleaning before deleting this region' : 'Keep linked text and artwork'} onClick={deleteManualBubble}>Delete manual bubble region</button>}
+                      {linkedDialogues.length > 1 && <TypographyLayerList session={typography} dialogues={linkedDialogues} selected={activeDialogue?.id ?? null} onSelect={selectDialogue} />}
+                      <TypographyControls
+                        api={api}
+                        session={typography}
+                        selected={activeDialogue}
+                        disabled={!api || busy || running || regionGesture}
+                        bubbleHeader={bubbleHeaderNode}
+                        activeBadge={activeBadgeLabel}
+                        onPrevBubble={() => cycleBubble(-1)}
+                        onNextBubble={() => cycleBubble(1)}
+                        allDialogues={document.dialogues ?? []}
+                        onSelectDialogue={selectDialogue}
+                        boxBounds={selectedBoxBounds}
+                        canDraftEmptyBubble={Boolean((selected.size === 1 || activeText || manualRect) && !activeDialogue && api)}
+                        draftAnchorKey={active?.id ?? activeText?.id ?? (manualRect ? manualRect.join(',') : null)}
+                        onEnsureDialogue={ensureDialogueForSelection}
+                        advancedOpen={typesetAdvancedOpen}
+                        onAdvancedOpenChange={setTypesetAdvancedOpen}
+                        activePresetSlot={activePresetSlot}
+                        onApplyPreset={applyTypographyPreset}
+                        overflowAlert={
+                          overflowEntries.length > 0
+                            ? {
+                                label: overflowEntries[0].label,
+                                onJump: () => jumpToOverflowEntry(overflowEntries[0]),
+                              }
+                            : null
+                        }
+                      />
+                    </>
+                  )}
+                </InspectorDock>
+                <DockResizeHandle side="right" width={rightWidth} minimum={288} maximum={340} onResize={setRightWidth} />
+              </div>
+            )}
+          </main>
+        )}
+
+        <WorkspaceStatusBar
+          controller={viewport}
+          connected={Boolean(api)}
+          document={displayDocument}
+          job={state.job}
+          selected={selected.size}
+          tool={tool}
+          activeContext={activeStatusContext}
+          errorCount={overflowEntries.length}
+          onJumpError={overflowEntries.length > 0 ? jumpToNextOverflow : undefined}
+          onCancel={activeJob ? () => { if (api) void api.post(`/v1/jobs/${activeJob.id}/cancel`).catch(reportError); } : undefined}
+        />
+      </>
     )}
-    {operationMessage && <div className="operation-overlay"><div className="operation-card"><div className="operation-spinner" role="progressbar" /><p role="status">{operationMessage}</p><progress aria-label="Operation progress" max={1} value={activeJob && typeof activeJob.progress === 'number' && activeJob.progress > 0 ? Math.min(1, activeJob.progress) : operationProgress} />{activeJob && <button disabled={activeJob.cancelRequested} onClick={() => { if (api) void api.post(`/v1/jobs/${activeJob.id}/cancel`).catch(reportError); }}>{activeJob.cancelRequested ? 'Cancelling…' : 'Cancel'}</button>}</div></div>}
+
+    <CommandPalette
+      open={paletteOpen}
+      commands={paletteCommands}
+      onClose={() => setPaletteOpen(false)}
+    />
+
+    <LiveProgressDock
+      job={manualBridgeOpen && activeJob?.type === 'manual-ocr' ? null : activeJob}
+      operationMessage={operationMessage}
+      operationProgress={operationProgress}
+      onCancel={activeJob ? () => { if (api) void api.post(`/v1/jobs/${activeJob.id}/cancel`).catch(reportError); } : undefined}
+    />
+    {manualBridgeOpen && document && api && (
+      <ManualBridgeModal
+        api={api}
+        initialScope={detectAll && pageCount > 1 ? 'chapter' : 'page'}
+        pageCount={pageCount}
+        activePageNumber={Math.max(1, pageIndex + 1)}
+        includeFreeText={includeFreeText}
+        activeJob={state.job}
+        sourceName={document.sourceName}
+        onClose={() => setManualBridgeOpen(false)}
+        onJobStarted={job => setState(prev => ({ ...prev, job }))}
+        onApplied={handleManualBridgeApplied}
+      />
+    )}
+    {manualBridgeToast && activeView === 'workspace' && (
+      <ManualBridgeToast
+        appliedCount={manualBridgeToast.appliedCount}
+        skippedExistingCount={manualBridgeToast.skippedExistingCount}
+        undoBusy={busy || running}
+        onUndo={() => undoManualBridge(manualBridgeToast.batchId)}
+        onDismiss={() => setManualBridgeToast(null)}
+      />
+    )}
     {textEditor && <SourceTextDialog session={textEditor} busy={busy} error={textEditorError} onClose={() => { if (!busy) setTextEditor(null); }} onSave={value => void saveEditorText(value)} />}
-    {settings && <PreferencesDialog api={api} needsGeminiKey={settings === 'gemini-key'} onClose={() => setSettings(false)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setInpaintEngine(nextSettings.inpainting.defaultEngine); setHealingDilation(nextSettings.inpainting.autoDilation); setMethod(nextSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(false); setRightCollapsed(false); setLeftWidth(150); setRightWidth(280); viewport.reset(); }} />}
+    {settings && <PreferencesDialog api={api} needsGeminiKey={Boolean(settings.needsGeminiKey)} initialSection={settings.section} onClose={() => setSettings(null)} density={density} onDensity={setDensity} exportFormat={exportFormat} onExportFormat={setExportFormat} provider={provider} onProvider={setProvider} detectionMode={detectionMode} onDetectionMode={mode => { setDetectionMode(mode); setShowBoxes(true); resetSelection(); if (tool.startsWith('mask-')) setTool('select'); }} textMode={composition.text_mode ?? 'clean'} onTextMode={document && api ? mode => changeComposition({text_mode:mode}) : undefined} includeFreeText={includeFreeText} onIncludeFreeText={setIncludeFreeText} busy={busy || jobActive || regionGesture || Boolean(textEditor)} onAtelierSettingsApplied={nextSettings => { setInpaintEngine(nextSettings.inpainting.defaultEngine); setHealingDilation(nextSettings.inpainting.autoDilation); setMethod(nextSettings.inpainting.defaultEngine === 'opencv' ? 'Telea Inpainting' : 'Auto / Recommended'); }} onReset={() => { setDensity('Balanced'); setLeftCollapsed(false); setRightCollapsed(false); setLeftWidth(192); setRightWidth(304); viewport.reset(); }} />}
     {exportOpen && document && api && (
       <QuickExportDialog
         onClose={() => setExportOpen(false)}
@@ -1855,9 +2856,33 @@ export default function App() {
         busy={busy || running}
         chapterCount={state.chapter?.pages.length ?? 1}
         onExportZip={kind => { setExportOpen(false); exportChapterZip(kind); }}
+        onExportCbz={kind => { setExportOpen(false); exportChapterCbz(kind); }}
+        onExportPdf={scope => { setExportOpen(false); exportChapterPdf(scope); }}
+        onExportKrita={scope => { setExportOpen(false); exportKritaOra(scope); }}
+        onExportPsd={scope => { setExportOpen(false); exportLayeredPsd(scope); }}
         onExportPages={state.chapter ? kind => { setExportOpen(false); exportChapterFolder(kind); } : undefined}
         typographyNotice={<TypographyExportNotice session={typography} count={document.dialogues.filter(d => d.visible).length} />}
       />
     )}
+    {activeView === 'workspace' && workspaceDropZone && (
+      <div className="workspace-drop-overlay" role="status" aria-live="polite">
+        <div className="workspace-drop-card">
+          <Upload size={26} style={{ color: 'var(--accent-vermilion)' }} aria-hidden="true" />
+          <strong>
+            {workspaceDropZone === 'pagestrip'
+              ? 'Tambah ke Chapter Aktif (Page Strip)'
+              : 'Buka Gambar, Arsip, atau PDF Baru'}
+          </strong>
+          <span>PNG, JPG, WEBP, CBZ, ZIP, PDF, atau .mangaclean</span>
+        </div>
+      </div>
+    )}
+    <Toaster
+      position="bottom-right"
+      theme="dark"
+      toastOptions={{
+        className: 'hf-sonner-toast',
+      }}
+    />
   </div></TooltipProvider>;
 }

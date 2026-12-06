@@ -1,6 +1,6 @@
-import type { Bubble, TextRegion } from '../api';
+import type { Bubble, Dialogue, PagePreviewMeta, TextRegion } from '../api';
 
-export type PageFrame = { pageId: string; originalUrl: string; workingUrl: string; original: HTMLImageElement; working: HTMLImageElement; cacheKey?: string; textRegions?: TextRegion[]; bubbles?: Bubble[] };
+export type PageFrame = { pageId: string; originalUrl: string; workingUrl: string; original: HTMLImageElement; working: HTMLImageElement; cacheKey?: string; textRegions?: TextRegion[]; bubbles?: Bubble[]; readingOrder?: string[]; dialogues?: Dialogue[] };
 
 async function decodeImage(url: string): Promise<HTMLImageElement> {
   const image = new Image();
@@ -19,20 +19,25 @@ function framePixels(frame: PageFrame) {
 // Keep up to two inactive decoded pairs within the shared pixel budget.
 export class PageFrames {
   private generation = 0;
+  private cacheEpoch = 0;
+  private disposed = false;
   private current: PageFrame | null = null;
   private recent: PageFrame[] = [];
+  private inflightPreloads = new Map<string, Promise<boolean>>();
   constructor(private decode = decodeImage, private release = (url: string) => URL.revokeObjectURL(url), private maxPixels = CACHE_PIXELS, private maxPages = CACHE_PAGES) {}
   get version() { return this.generation; }
   invalidate() { this.generation++; }
   peek(pageId: string, cacheKey: string) {
     return this.recent.find(frame => frame.pageId === pageId && frame.cacheKey === cacheKey) ?? null;
   }
-  rememberDetections(pageId: string, cacheKey: string, bubbles: Bubble[], regions?: TextRegion[], previousKey = cacheKey) {
+  rememberDetections(pageId: string, cacheKey: string, bubbles: Bubble[], regions?: TextRegion[], previousKey = cacheKey, readingOrder?: string[], dialogues?: Dialogue[]) {
     const frame = this.current;
     if (frame?.pageId !== pageId || frame.cacheKey !== previousKey) return;
     frame.cacheKey = cacheKey;
     frame.bubbles = bubbles;
     if (regions) frame.textRegions = regions;
+    if (readingOrder) frame.readingOrder = readingOrder;
+    if (dialogues) frame.dialogues = dialogues;
   }
   rememberTextRegions(pageId: string, cacheKey: string, regions: TextRegion[], previousKey = cacheKey) {
     const frame = this.current;
@@ -41,14 +46,19 @@ export class PageFrames {
     frame.textRegions = regions;
   }
   private releaseFrame(frame: PageFrame) {
-    this.release(frame.originalUrl); this.release(frame.workingUrl);
+    this.release(frame.originalUrl);
+    if (frame.workingUrl !== frame.originalUrl) this.release(frame.workingUrl);
   }
   clearCache() {
+    this.generation++;
+    this.cacheEpoch++;
+    this.inflightPreloads.clear();
     this.recent.forEach(frame => this.releaseFrame(frame));
     this.recent = [];
     if (this.current) this.current = { ...this.current, cacheKey: undefined };
   }
   dispose() {
+    this.disposed = true;
     this.invalidate();
     this.clearCache();
     if (this.current) this.releaseFrame(this.current);
@@ -72,42 +82,90 @@ export class PageFrames {
       }
     } else this.releaseFrame(outgoing);
   }
-  async preload(client: { pageImage?(id: string, kind: string): Promise<string>; image(kind: string): Promise<string> }, pageId: string, cacheKey?: string): Promise<boolean> {
+  async preload(
+    client: {
+      pageImage?(id: string, kind: string): Promise<string>;
+      pagePreviewMeta?(id: string): Promise<PagePreviewMeta>;
+      image(kind: string): Promise<string>;
+    },
+    pageId: string,
+    cacheKey?: string,
+    options?: { skipWorking?: boolean },
+  ): Promise<boolean> {
+    if (this.disposed) return false;
     if (this.current?.pageId === pageId && this.current.cacheKey === cacheKey) return true;
     if (this.peek(pageId, cacheKey ?? '')) return true;
     if (!client.pageImage) return false;
-    let originalUrl: string | undefined;
-    let workingUrl: string | undefined;
-    let accepted = false;
-    try {
-      [originalUrl, workingUrl] = await Promise.all([
-        client.pageImage(pageId, 'original'),
-        client.pageImage(pageId, 'working'),
-      ]);
-      const [original, working] = await Promise.all([
-        this.decode(originalUrl),
-        this.decode(workingUrl),
-      ]);
-      const frame: PageFrame = { pageId, originalUrl, workingUrl, original, working, cacheKey };
-      const index = this.recent.findIndex(cached => cached.pageId === pageId);
-      if (index !== -1) {
-        const [cached] = this.recent.splice(index, 1);
-        if (cached !== frame) this.releaseFrame(cached);
+    const inflightKey = `${pageId}::${cacheKey ?? ''}`;
+    const existing = this.inflightPreloads.get(inflightKey);
+    if (existing) return existing;
+    const epoch = this.cacheEpoch;
+    const task = (async () => {
+      let originalUrl: string | undefined;
+      let workingUrl: string | undefined;
+      let accepted = false;
+      try {
+        const metaPromise = client.pagePreviewMeta ? client.pagePreviewMeta(pageId).catch(() => null) : Promise.resolve(null);
+        const wantWorkingImmediately = !options?.skipWorking;
+        const [origRes, workRes, meta] = await Promise.all([
+          client.pageImage!(pageId, 'original'),
+          wantWorkingImmediately ? client.pageImage!(pageId, 'working') : Promise.resolve(undefined),
+          metaPromise,
+        ]);
+        originalUrl = origRes;
+        workingUrl = workRes;
+        if (this.disposed || epoch !== this.cacheEpoch) return false;
+        if (!workingUrl && meta?.workingDiffers) {
+          workingUrl = await client.pageImage!(pageId, 'working');
+          if (this.disposed || epoch !== this.cacheEpoch) return false;
+        }
+        let original: HTMLImageElement;
+        let working: HTMLImageElement;
+        if (workingUrl && workingUrl !== originalUrl) {
+          [original, working] = await Promise.all([this.decode(originalUrl), this.decode(workingUrl)]);
+        } else {
+          original = await this.decode(originalUrl);
+          working = original;
+          workingUrl = originalUrl;
+        }
+        if (this.disposed || epoch !== this.cacheEpoch) return false;
+        if (this.current?.pageId === pageId && this.current.cacheKey === cacheKey) return true;
+        if (this.peek(pageId, cacheKey ?? '')) return true;
+        const frame: PageFrame = {
+          pageId,
+          originalUrl,
+          workingUrl,
+          original,
+          working,
+          cacheKey,
+          bubbles: meta?.bubbles,
+          textRegions: meta?.textRegions,
+          readingOrder: meta?.readingOrder,
+          dialogues: meta?.dialogues,
+        };
+        const index = this.recent.findIndex(cached => cached.pageId === pageId);
+        if (index !== -1) {
+          const [cached] = this.recent.splice(index, 1);
+          if (cached !== frame) this.releaseFrame(cached);
+        }
+        this.recent.push(frame);
+        while (this.recent.length > this.maxPages || this.recent.reduce((total, cached) => total + framePixels(cached), 0) > this.maxPixels) {
+          this.releaseFrame(this.recent.shift()!);
+        }
+        accepted = true;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.inflightPreloads.delete(inflightKey);
+        if (!accepted) {
+          if (originalUrl) this.release(originalUrl);
+          if (workingUrl && workingUrl !== originalUrl) this.release(workingUrl);
+        }
       }
-      this.recent.push(frame);
-      while (this.recent.length > this.maxPages || this.recent.reduce((total, cached) => total + framePixels(cached), 0) > this.maxPixels) {
-        this.releaseFrame(this.recent.shift()!);
-      }
-      accepted = true;
-      return true;
-    } catch {
-      return false;
-    } finally {
-      if (!accepted) {
-        if (originalUrl) this.release(originalUrl);
-        if (workingUrl) this.release(workingUrl);
-      }
-    }
+    })();
+    this.inflightPreloads.set(inflightKey, task);
+    return task;
   }
   async loadWorking(client: { image(kind: string): Promise<string> }, pageId: string, publish: (frame: PageFrame) => void, cacheKey?: string): Promise<boolean> {
     const previous = this.current;
@@ -123,7 +181,7 @@ export class PageFrames {
       const frame = { ...previous, workingUrl: url, working, cacheKey };
       publish(frame);
       this.current = frame; accepted = true;
-      this.release(previous.workingUrl);
+      if (previous.workingUrl !== previous.originalUrl) this.release(previous.workingUrl);
       return true;
     } catch (error) {
       if (version !== this.generation) return false;
@@ -137,6 +195,13 @@ export class PageFrames {
     if (reuse && cacheKey) {
       const cached = this.current?.pageId === pageId && this.current.cacheKey === cacheKey ? this.current : this.peek(pageId, cacheKey);
       if (cached) { this.show(cached, publish); return true; }
+      const pendingPreload = this.inflightPreloads.get(`${pageId}::${cacheKey}`);
+      if (pendingPreload) {
+        await pendingPreload;
+        if (version !== this.generation || this.disposed) return false;
+        const warmed = this.current?.pageId === pageId && this.current.cacheKey === cacheKey ? this.current : this.peek(pageId, cacheKey);
+        if (warmed) { this.show(warmed, publish); return true; }
+      }
     }
     const fetched = await Promise.allSettled([client.image('original'), client.image('working')]);
     const urls = fetched.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);

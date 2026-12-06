@@ -121,7 +121,7 @@ class GeminiTranslation(unittest.TestCase):
             text, = doc.dialogues
             self.assertEqual((text.text, text.source_region_id, text.width), ('BEBERAPA MENIT KEMUDIAN', first.id, 50))
             self.assertLess(text.minimum_size, 12)
-            self.assertEqual((text.family, text.weight, text.style['italic']), ('Komika Text Kaps', 700, True))
+            self.assertEqual((text.family, text.weight, bool(text.style.get('italic', False))), ('Komika Text Kaps', 700, False))
             np.testing.assert_array_equal(doc.working, np.full_like(source, 255))
             for mode in ('clean', 'overlay'):
                 doc.composition = {} if mode == 'clean' else {'text_mode': 'overlay'}
@@ -419,6 +419,202 @@ class GeminiTranslation(unittest.TestCase):
         finally:
             _TRANSLATION_CACHE.clear()
             client.post('/v1/translation/settings', headers=headers, json={'clear': True})
+
+    def test_gemini_temperature_page_context_rolling_context_and_style_injection(self):
+        page_img = np.full((600, 450, 3), 240, np.uint8)
+        crop = np.full((36, 48, 3), 255, np.uint8)
+        text_reply = Mock(status=200)
+        text_reply.read.return_value = json.dumps({
+            'candidates': [{'content': {'parts': [{'text': '[{"id":0,"text":"Jangan panggil aku perawan."}]'}]}}],
+        }).encode()
+        vision_reply = Mock(status=200)
+        vision_reply.read.return_value = json.dumps({
+            'candidates': [{'content': {'parts': [{'text': '[{"id":0,"source":"DON\'T CALL ME A VIRGIN.","text":"Jangan panggil aku perawan."}]'}]}}],
+        }).encode()
+
+        with patch('backend.translation.http.client.HTTPSConnection') as conn:
+            conn.return_value.getresponse.side_effect = [text_reply, vision_reply]
+            adapter = Gemini(
+                'gemini-3.5-flash-lite',
+                'fake-test-key-1234567',
+                style='Semua karakter perempuan; pakai aku/kamu.',
+            )
+            self.assertEqual(
+                adapter.translate(
+                    ["Don't call me a virgin."],
+                    context=[("Oh, so you're a restaurant virgin.", 'Oh, jadi kamu perawan restoran.')],
+                ),
+                ['Jangan panggil aku perawan.'],
+            )
+            text_body = json.loads(conn.return_value.request.call_args_list[0].args[2])
+            self.assertEqual(text_body['generationConfig']['temperature'], 0.2)
+            self.assertIn('Semua karakter perempuan', text_body['systemInstruction']['parts'][0]['text'])
+            self.assertIn('PREVIOUS DIALOGUE CONTEXT', text_body['contents'][0]['parts'][0]['text'])
+            self.assertIn('perawan restoran', text_body['contents'][0]['parts'][0]['text'])
+
+            self.assertEqual(
+                adapter.read_and_translate(
+                    [crop],
+                    page_image=page_img,
+                    context=[("Oh, so you're a restaurant virgin.", 'Oh, jadi kamu perawan restoran.')],
+                ),
+                [("DON'T CALL ME A VIRGIN.", 'Jangan panggil aku perawan.')],
+            )
+            vision_body = json.loads(conn.return_value.request.call_args_list[1].args[2])
+            self.assertEqual(vision_body['generationConfig']['temperature'], 0.2)
+            self.assertIn('Semua karakter perempuan', vision_body['systemInstruction']['parts'][0]['text'])
+            parts = vision_body['contents'][0]['parts']
+            mimes = [p['inlineData']['mimeType'] for p in parts if 'inlineData' in p]
+            self.assertEqual(mimes, ['image/jpeg', 'image/png'])
+            self.assertIn('PREVIOUS DIALOGUE CONTEXT', parts[0]['text'])
+            self.assertIn('FULL PAGE CONTEXT', parts[1]['text'])
+
+    def test_reading_order_page_context_cross_page_rolling_context_and_prompt_persistence(self):
+        from backend.translation import _TRANSLATION_CACHE
+
+        _TRANSLATION_CACHE.clear()
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        main.store.job = main.store.chapter = None
+
+        with TemporaryDirectory(dir=main.CACHE) as temporary:
+            chapter = Chapter(Path(temporary), main.Document)
+            p1_img = np.full((600, 480, 3), 250, np.uint8)
+            g1 = RegionGraph.for_legacy(p1_img, 'p1.png')
+            r_reply = TextRegion((40, 300, 120, 70), provenance={'origin': 'automatic_text_detection'})
+            r_ask = TextRegion((260, 40, 130, 80), provenance={'origin': 'automatic_text_detection'})
+            g1.add(r_reply)
+            g1.add(r_ask)
+            # Reorder so right-top bubble is translated first (reading order: r_ask -> r_reply)
+            g1.move(r_ask.id, 0)
+            doc1 = main.Document(p1_img, p1_img.copy(), 'p1.png', np.zeros((600, 480), np.uint8), region_graph=g1)
+
+            p2_img = np.full((600, 480, 3), 245, np.uint8)
+            g2 = RegionGraph.for_legacy(p2_img, 'p2.png')
+            r_p2 = TextRegion((100, 100, 140, 60), source_text='Same line')
+            g2.add(r_p2)
+            doc2 = main.Document(p2_img, p2_img.copy(), 'p2.png', np.zeros((600, 480), np.uint8), region_graph=g2)
+
+            chapter.add(doc1)
+            chapter.add(doc2)
+            main.store.chapter = chapter
+            chapter.activate(main.store, g1.page_id, flush=False)
+
+            with patch('backend.translation.Gemini.translate', return_value=['Halo.']):
+                setup = client.post('/v1/translation/settings', headers=headers, json={
+                    'model': 'gemini-3.5-flash-lite',
+                    'key': 'fake-test-key-1234567',
+                    'promptPreset': 'custom',
+                    'customPrompt': 'Pakai aku/kamu & istilah konsisten.',
+                    'style': 'Pakai aku/kamu & istilah konsisten.',
+                })
+                self.assertEqual(setup.status_code, 200, setup.text)
+                self.assertEqual(setup.json()['promptPreset'], 'custom')
+                self.assertEqual(setup.json()['customPrompt'], 'Pakai aku/kamu & istilah konsisten.')
+                caps = client.get('/v1/translation/capabilities', headers=headers).json()
+                self.assertEqual(caps['promptPreset'], 'custom')
+                self.assertEqual(caps['customPrompt'], 'Pakai aku/kamu & istilah konsisten.')
+                self.assertEqual(caps['style'], 'Pakai aku/kamu & istilah konsisten.')
+
+            vision_calls = []
+            text_calls = []
+
+            def fake_vision(crops, *, page_image=None, context=None):
+                vision_calls.append((crops, page_image, context))
+                return [
+                    ('ASK', 'Jadi kamu perawan restoran.'),
+                    ('REPLY', 'Jangan panggil aku perawan.'),
+                ]
+
+            def fake_text(texts, *, context=None):
+                text_calls.append((list(texts), context))
+                return ['Baris gaya A' for _ in texts]
+
+            try:
+                with patch('backend.translation.Gemini.read_and_translate', side_effect=fake_vision), \
+                     patch('backend.translation.Gemini.translate', side_effect=fake_text):
+                    res = client.post('/v1/translation/start', headers=headers,
+                                      json={'pageId': g1.page_id, 'scope': 'chapter'})
+                    self.assertEqual(res.status_code, 200, res.text)
+                    deadline = monotonic() + 5
+                    while main.store.job['status'] == 'running' and monotonic() < deadline:
+                        sleep(.01)
+                    self.assertEqual(main.store.job['status'], 'done', main.store.job)
+
+                # Verify crop order matched graph.reading_order (r_ask first, r_reply second) and page_image was passed
+                self.assertEqual(len(vision_calls), 1)
+                crops_sent, sent_page, sent_ctx = vision_calls[0]
+                self.assertEqual([c.shape[:2] for c in crops_sent], [(80, 130), (70, 120)])
+                self.assertEqual(crops_sent[0].shape, (80, 130, 3))
+                self.assertIsNotNone(sent_page)
+                self.assertIsNone(sent_ctx)
+                # Page 2 should receive rolling dialogue context from Page 1
+                self.assertEqual(len(text_calls), 1)
+                self.assertEqual(text_calls[0][0], ['Same line'])
+                self.assertEqual(
+                    text_calls[0][1],
+                    [('ASK', 'Jadi kamu perawan restoran.'), ('REPLY', 'Jangan panggil aku perawan.')],
+                )
+                chapter.activate(main.store, g1.page_id)
+                by_id = {d.source_region_id: d.text for d in main.store.document.dialogues}
+                self.assertEqual(by_id[r_ask.id], 'Jadi kamu perawan restoran.')
+                self.assertEqual(by_id[r_reply.id], 'Jangan panggil aku perawan.')
+
+                # Switching style must bypass stale _TRANSLATION_CACHE entries
+                with patch('backend.translation.Gemini.translate', return_value=['Halo.']):
+                    upd = client.post('/v1/translation/settings', headers=headers, json={
+                        'model': 'gemini-3.5-flash-lite',
+                        'promptPreset': 'casual-gaul',
+                        'customPrompt': 'Pakai aku/kamu & istilah konsisten.',
+                        'style': 'Gunakan gue/lo yang santai.',
+                        'skipVerify': True,
+                    })
+                    self.assertEqual(upd.status_code, 200)
+                chapter.activate(main.store, g2.page_id)
+                main.store.document.dialogues = []
+                with patch('backend.translation.Gemini.translate', return_value=['Baris gaya B']) as tx_b:
+                    res2 = client.post('/v1/translation/start', headers=headers,
+                                       json={'pageId': g2.page_id, 'scope': 'page'})
+                    self.assertEqual(res2.status_code, 200)
+                    deadline = monotonic() + 5
+                    while main.store.job['status'] == 'running' and monotonic() < deadline:
+                        sleep(.01)
+                    self.assertEqual(main.store.job['status'], 'done', main.store.job)
+                    tx_b.assert_called_once_with(['Same line'])
+                self.assertEqual(main.store.document.dialogues[0].text, 'Baris gaya B')
+            finally:
+                _TRANSLATION_CACHE.clear()
+                client.post('/v1/translation/settings', headers=headers, json={'clear': True})
+                main.store.chapter = None
+
+    def test_preview_line_endpoint_translates_sample_and_validates_inputs(self):
+        client = TestClient(main.app)
+        headers = {'Authorization': 'Bearer ' + main.TOKEN}
+        with patch('backend.translation._save_persisted_config'):
+            client.post('/v1/translation/settings', headers=headers, json={'clear': True})
+            empty = client.post('/v1/translation/preview-line', headers=headers, json={'text': '   '})
+            self.assertEqual(empty.status_code, 422)
+            no_key = client.post('/v1/translation/preview-line', headers=headers, json={'text': 'こんにちは'})
+            self.assertEqual(no_key.status_code, 409)
+            with patch('backend.translation.Gemini.translate', return_value=['Saking kagetnya semua, turun hujan deras.']) as mock_tx:
+                ok = client.post(
+                    '/v1/translation/preview-line',
+                    headers=headers,
+                    json={
+                        'text': 'みんなの驚きで土砂降りになった',
+                        'providerName': 'gemini',
+                        'langPair': 'JA → ID',
+                        'model': 'gemini-2.5-flash-lite',
+                        'style': 'Natural Santai',
+                        'key': 'AIzaSyFakePreviewKey1234567890',
+                    },
+                )
+            self.assertEqual(ok.status_code, 200, ok.text)
+            body = ok.json()
+            self.assertTrue(body['ok'])
+            self.assertEqual(body['translated'], 'Saking kagetnya semua, turun hujan deras.')
+            self.assertGreaterEqual(body['latencyMs'], 1)
+            mock_tx.assert_called_once_with(['みんなの驚きで土砂降りになった'])
 
 
 if __name__ == '__main__':

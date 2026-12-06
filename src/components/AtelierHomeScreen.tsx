@@ -1,22 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
-  ArrowRight,
+  BookOpen,
+  Cpu,
   FolderOpen,
+  FolderUp,
+  Home,
   ImagePlus,
-  Settings2,
-  Sparkles,
+  Search,
+  Settings,
+  Type,
   Upload,
-  X,
+  WifiOff,
 } from 'lucide-react';
-import type { Api, DocumentState, State } from '../api';
+import {
+  fetchSystemTelemetry,
+  pickExportDirectory,
+  type Api,
+  type DocumentState,
+  type State,
+  type SystemTelemetry,
+} from '../api';
 import { MangaCleanLogo } from './MangaCleanIcons';
+import { extractDroppedFiles } from '../utils/fileDrop';
 import {
   loadRecentProjects,
   removeRecentProject,
-  resolveCoverUrl,
+  restoreRecentProject,
+  updateProjectInfo,
   validateRecentProjects,
   type MangaProject,
 } from '../utils/recentProjectsStorage';
+import { HfButton, HfKbd } from './ui/HyperFlowControls';
+import { StudioShelf, type ShelfFilter, type ShelfViewMode } from './home/StudioShelf';
+import type { SettingsSectionId } from './PreferencesDialog';
+
+export type HomeSettingsTarget = SettingsSectionId;
 
 export interface AtelierHomeScreenProps {
   currentProject: DocumentState | null;
@@ -24,6 +43,8 @@ export interface AtelierHomeScreenProps {
   connected: boolean;
   api: Api | null;
   activeProjectId?: string | null;
+  activePageThumbnail?: string | null;
+  activeSettingsSidebar?: 'fonts' | 'engine' | null;
   onOpenProject: () => void;
   onOpenFolder: () => void;
   onNewProject: (details: {
@@ -37,70 +58,380 @@ export interface AtelierHomeScreenProps {
     files?: File[];
   }) => void;
   onResumeSession: () => void;
+  onReconnect?: () => void;
+  onOpenQA?: () => void;
+  onOpenExport?: () => void;
+  onOpenCommandPalette?: () => void;
   onSelectProjectCard: (project: MangaProject) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (section: SettingsSectionId, fromSidebar?: 'fonts' | 'engine') => void;
   onDropFiles?: (files: File[]) => void;
 }
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|mangaclean)$/i;
+type HomeNavSection = 'home' | 'chapters';
 
-function naturalSortFiles(files: File[]): File[] {
-  return [...files].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+const STATUS_SHORTCUTS = [
+  { keys: 'Ctrl O', label: 'Buka' },
+  { keys: 'Ctrl K', label: 'Perintah' },
+  { keys: 'Ctrl ,', label: 'Pengaturan' },
+] as const;
+
+const FORMAT_LIST = ['PNG', 'JPG', 'WEBP', 'CBZ', 'PDF', '.mangaclean'] as const;
+
+function formatVramCompact(telemetry: SystemTelemetry | null): string {
+  if (!telemetry?.gpu) return 'CPU';
+  if (telemetry.gpu.vramTotalGb > 0) {
+    const used = telemetry.gpu.vramUsedGb.toFixed(1).replace('.', ',');
+    const total = Number.isInteger(telemetry.gpu.vramTotalGb)
+      ? String(telemetry.gpu.vramTotalGb)
+      : telemetry.gpu.vramTotalGb.toFixed(1).replace('.', ',');
+    return `${used}/${total} GB`;
+  }
+  return telemetry.gpu.mode || 'CPU';
+}
+
+function HomeTopBar({
+  onOpenCommandPalette,
+  onOpenSettings,
+}: {
+  onOpenCommandPalette: () => void;
+  onOpenSettings: () => void;
+}) {
+  return (
+    <header className="hf-home-topbar">
+      <div className="hf-home-topbar-left">
+        <MangaCleanLogo size={22} />
+        <strong className="hf-home-brand-name">Yuchi</strong>
+      </div>
+
+      <div className="hf-home-topbar-center">
+        <button
+          type="button"
+          className="hf-home-search-btn"
+          onClick={onOpenCommandPalette}
+          aria-label="Cari bab dan perintah (Ctrl K)"
+        >
+          <span className="hf-home-search-placeholder">
+            <Search size={14} strokeWidth={1.5} aria-hidden="true" />
+            <span>Cari bab, perintah…</span>
+          </span>
+          <HfKbd>Ctrl K</HfKbd>
+        </button>
+      </div>
+
+      <div className="hf-home-topbar-right">
+        <button
+          type="button"
+          className="hf-home-settings-btn"
+          onClick={onOpenSettings}
+          aria-label="Pengaturan (Ctrl+,)"
+          title="Pengaturan (Ctrl+,)"
+        >
+          <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </div>
+    </header>
   );
 }
 
-async function readEntryFiles(entry: FileSystemEntry): Promise<File[]> {
-  if (entry.isFile) {
-    const file = await new Promise<File>((resolve, reject) => {
-      (entry as FileSystemFileEntry).file(resolve, reject);
-    });
-    return IMAGE_EXT_RE.test(file.name) ? [file] : [];
-  }
-  if (entry.isDirectory) {
-    const reader = (entry as FileSystemDirectoryEntry).createReader();
-    const entries: FileSystemEntry[] = [];
-    while (true) {
-      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
-        reader.readEntries(resolve, reject);
-      });
-      if (!batch.length) break;
-      entries.push(...batch);
-    }
-    const nested = await Promise.all(entries.map(readEntryFiles));
-    return nested.flat();
-  }
-  return [];
+function HomeSidebar({
+  navSection,
+  activeSettingsSidebar,
+  chaptersCount,
+  onSelectNav,
+  onOpenFonts,
+  onOpenModels,
+}: {
+  navSection: HomeNavSection;
+  activeSettingsSidebar?: 'fonts' | 'engine' | null;
+  chaptersCount: number;
+  onSelectNav: (next: HomeNavSection) => void;
+  onOpenFonts: () => void;
+  onOpenModels: () => void;
+}) {
+  const homeActive = !activeSettingsSidebar && navSection === 'home';
+  const chaptersActive = !activeSettingsSidebar && navSection === 'chapters';
+  const fontsActive = activeSettingsSidebar === 'fonts';
+  const modelsActive = activeSettingsSidebar === 'engine';
+
+  return (
+    <aside className="hf-home-rail" aria-label="Navigasi studio">
+      <nav className="hf-home-nav-group" aria-label="Utama">
+        <button
+          type="button"
+          className={`hf-home-nav-item ${homeActive ? 'is-active' : ''}`}
+          aria-current={homeActive ? 'page' : undefined}
+          onClick={() => onSelectNav('home')}
+        >
+          <span className="hf-home-nav-label">
+            <Home size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span>Beranda</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`hf-home-nav-item ${chaptersActive ? 'is-active' : ''}`}
+          aria-current={chaptersActive ? 'page' : undefined}
+          onClick={() => onSelectNav('chapters')}
+        >
+          <span className="hf-home-nav-label">
+            <BookOpen size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span>Semua bab</span>
+          </span>
+          <span className="hf-home-nav-count">{chaptersCount}</span>
+        </button>
+      </nav>
+
+      <div className="hf-home-rail-divider" role="separator" />
+
+      <nav className="hf-home-nav-group hf-home-nav-resources" aria-label="Sumber daya">
+        <button
+          type="button"
+          className={`hf-home-nav-item is-resource ${fontsActive ? 'is-active' : ''}`}
+          aria-current={fontsActive ? 'page' : undefined}
+          onClick={onOpenFonts}
+        >
+          <span className="hf-home-nav-label">
+            <Type size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span>Font komik</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`hf-home-nav-item is-resource ${modelsActive ? 'is-active' : ''}`}
+          aria-current={modelsActive ? 'page' : undefined}
+          onClick={onOpenModels}
+        >
+          <span className="hf-home-nav-label">
+            <Cpu size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span>Model AI</span>
+          </span>
+        </button>
+      </nav>
+    </aside>
+  );
 }
 
-async function extractDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
-  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
-  const entries = items
-    .map(item => (typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null))
-    .filter((entry): entry is FileSystemEntry => entry !== null);
+function ResumePanel({
+  title,
+  pageIndex,
+  pageCount,
+  previewUrl,
+  stages,
+  onResume,
+}: {
+  title: string;
+  pageIndex: number;
+  pageCount: number;
+  previewUrl: string | null;
+  stages: { cleanPct: number; translatePct: number; typesetPct: number };
+  onResume: () => void;
+}) {
+  return (
+    <section className="hf-home-resume" aria-label="Lanjutkan sesi aktif">
+      <div className="hf-home-resume-thumb">
+        {previewUrl ? (
+          <img src={previewUrl} alt="" className="hf-home-resume-img" />
+        ) : (
+          <ImagePlus size={18} strokeWidth={1.5} className="hf-home-muted-icon" aria-hidden="true" />
+        )}
+      </div>
 
-  if (entries.length > 0 && entries.some(entry => entry.isDirectory)) {
-    const nested = await Promise.all(entries.map(readEntryFiles));
-    return naturalSortFiles(nested.flat());
-  }
+      <div className="hf-home-resume-info">
+        <div className="hf-home-resume-top">
+          <h1 className="hf-home-resume-title" title={title}>
+            {title}
+          </h1>
+          <span className="hf-home-resume-page">
+            Hal {pageIndex}/{pageCount}
+          </span>
+        </div>
 
-  const rawFiles = Array.from(dataTransfer.files || []).filter(file => IMAGE_EXT_RE.test(file.name));
-  return naturalSortFiles(rawFiles);
+        <div className="hf-home-stage-bars" aria-label="Progres tahap">
+          {(
+            [
+              { label: 'Clean', pct: stages.cleanPct },
+              { label: 'Translate', pct: stages.translatePct },
+              { label: 'Typeset', pct: stages.typesetPct },
+            ] as const
+          ).map(item => (
+            <div key={item.label} className="hf-home-stage-item">
+              <span className="hf-home-stage-label">{item.label}</span>
+              <div className="hf-home-stage-track" aria-hidden="true">
+                <div
+                  className={`hf-home-stage-fill ${item.pct >= 100 ? 'is-done' : ''}`}
+                  style={{ width: `${Math.max(0, Math.min(100, item.pct))}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <HfButton variant="secondary" shortcut="Enter" onClick={onResume} className="hf-home-resume-cta">
+        <span>Lanjutkan</span>
+      </HfButton>
+    </section>
+  );
+}
+
+function StartDropzone({
+  isDragOver,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onOpenProject,
+  onOpenFolder,
+}: {
+  isDragOver: boolean;
+  onDragOver: (event: React.DragEvent) => void;
+  onDragLeave: (event: React.DragEvent<HTMLElement>) => void;
+  onDrop: (event: React.DragEvent) => void;
+  onOpenProject: () => void;
+  onOpenFolder: () => void;
+}) {
+  return (
+    <section
+      role="button"
+      tabIndex={0}
+      aria-label="Mulai baru: buka manga atau seret folder ke sini"
+      aria-describedby="hf-home-drop-formats"
+      data-testid="home-dropzone"
+      className={`hf-home-dropzone ${isDragOver ? 'is-dragover' : ''}`}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      onClick={event => {
+        if ((event.target as HTMLElement | null)?.closest('button')) return;
+        onOpenProject();
+      }}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onOpenProject();
+        }
+      }}
+    >
+      <div className="hf-home-drop-left">
+        <div className="hf-home-drop-icon" aria-hidden="true">
+          {isDragOver ? <Upload size={20} strokeWidth={1.5} /> : <FolderUp size={20} strokeWidth={1.5} />}
+        </div>
+        <div className="hf-home-drop-copy">
+          <span className="hf-home-drop-heading">
+            {isDragOver ? 'Lepaskan untuk membuka' : 'Seret folder, arsip, atau proyek ke sini'}
+          </span>
+          <div id="hf-home-drop-formats" className="hf-home-drop-formats">
+            {FORMAT_LIST.map(fmt => (
+              <span key={fmt} className="hf-home-format-token">
+                {fmt}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="hf-home-drop-actions">
+        <HfButton
+          variant="primary"
+          shortcut="Ctrl O"
+          onClick={event => {
+            event.stopPropagation();
+            onOpenProject();
+          }}
+        >
+          <span>Buka manga</span>
+        </HfButton>
+        <HfButton
+          variant="secondary"
+          onClick={event => {
+            event.stopPropagation();
+            onOpenFolder();
+          }}
+        >
+          <FolderOpen size={14} strokeWidth={1.5} aria-hidden="true" />
+          <span>Buka folder</span>
+        </HfButton>
+      </div>
+    </section>
+  );
+}
+
+function HomeStatusBar({
+  connected,
+  telemetry,
+  onReconnect,
+}: {
+  connected: boolean;
+  telemetry: SystemTelemetry | null;
+  onReconnect?: () => void;
+}) {
+  const gpuTitle = telemetry?.gpu?.shortName || telemetry?.gpu?.name || 'CPU lokal';
+  const vramCompact = formatVramCompact(telemetry);
+
+  return (
+    <footer className="hf-home-statusbar" aria-label="Status bar beranda">
+      <div className="hf-home-status-left" aria-live="polite">
+        {connected ? (
+          <>
+            <span className="hf-home-status-engine">
+              <Cpu size={12} strokeWidth={1.5} className="hf-home-status-ok-icon" aria-hidden="true" />
+              <span className="hf-home-status-mono">{gpuTitle}</span>
+            </span>
+            <span className="hf-home-status-mono">LaMa ONNX</span>
+            <span className="hf-home-status-mono">{vramCompact}</span>
+            <span className="hf-home-status-muted">Local-first</span>
+          </>
+        ) : (
+          <span className="hf-home-status-offline">
+            <WifiOff size={12} strokeWidth={1.5} aria-hidden="true" />
+            <span>Engine offline</span>
+            {onReconnect && (
+              <button type="button" className="hf-home-retry-link" onClick={onReconnect}>
+                Coba lagi
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+
+      <div className="hf-home-status-right">
+        {STATUS_SHORTCUTS.map(item => (
+          <span key={item.keys} className="hf-home-shortcut-hint">
+            <HfKbd>{item.keys}</HfKbd>
+            <span>{item.label}</span>
+          </span>
+        ))}
+      </div>
+    </footer>
+  );
 }
 
 export const AtelierHomeScreen: React.FC<AtelierHomeScreenProps> = ({
   currentProject,
+  state,
+  connected,
   api,
   activeProjectId,
+  activePageThumbnail,
+  activeSettingsSidebar,
   onOpenProject,
   onOpenFolder,
   onResumeSession,
+  onReconnect,
+  onOpenCommandPalette,
   onSelectProjectCard,
   onOpenSettings,
   onDropFiles,
 }) => {
   const [projects, setProjects] = useState<MangaProject[]>(() => loadRecentProjects());
   const [isDragOver, setIsDragOver] = useState(false);
+  const [navSection, setNavSection] = useState<HomeNavSection>('home');
+  const [shelfFilter, setShelfFilter] = useState<ShelfFilter>('all');
+  const [shelfViewMode, setShelfViewMode] = useState<ShelfViewMode>('grid');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setProjects(loadRecentProjects());
@@ -118,196 +449,193 @@ export const AtelierHomeScreen: React.FC<AtelierHomeScreenProps> = ({
     };
   }, [api]);
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSystemTelemetry(api)
+      .then(info => {
+        if (!cancelled) setTelemetry(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, connected]);
+
+  // '/' focuses local chapter search when in Semua bab view
+  useEffect(() => {
+    if (navSection !== 'chapters') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navSection]);
+
+  const handleDragOver = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDragOver) setIsDragOver(true);
   };
 
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     setIsDragOver(false);
   };
 
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDrop = async (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
     setIsDragOver(false);
-    const collected = await extractDroppedFiles(e.dataTransfer);
+    const collected = await extractDroppedFiles(event.dataTransfer);
     if (collected.length > 0) {
       onDropFiles?.(collected);
     }
   };
 
-  const handleRemoveProject = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    setProjects(removeRecentProject(id));
+  const handleRemoveProject = (project: MangaProject) => {
+    setProjects(removeRecentProject(project.id));
+    toast('Dihapus dari rak', {
+      duration: 5000,
+      action: {
+        label: 'Urungkan',
+        onClick: () => {
+          setProjects(restoreRecentProject(project));
+        },
+      },
+    });
   };
 
+  const handleRevealInFolder = (project: MangaProject) => {
+    if (!project.folderPath || !api) return;
+    void api.revealPath(project.folderPath).catch(() => {});
+  };
+
+  const handleRelocateProject = async (project: MangaProject) => {
+    const picked = await pickExportDirectory(project.folderPath || undefined);
+    if (picked) {
+      const updatedList = updateProjectInfo(project.id, { folderPath: picked, isMissing: false });
+      setProjects(updatedList);
+      const refreshed = updatedList.find(p => p.id === project.id);
+      if (refreshed) onSelectProjectCard(refreshed);
+      return;
+    }
+    onOpenFolder();
+  };
+
+  const hasActiveSession = Boolean(currentProject || state?.chapter);
+  const activePageCount = state?.chapter?.pages?.length || 1;
+  const activePageIndex = useMemo(() => {
+    if (!state?.chapter?.pages?.length) return 1;
+    const idx = state.chapter.pages.findIndex(p => p.id === state.chapter?.activePageId);
+    return idx >= 0 ? idx + 1 : 1;
+  }, [state?.chapter]);
+
+  const activeStageSummary = useMemo(() => {
+    const pages = state?.chapter?.pages ?? [];
+    const total = Math.max(1, pages.length || (currentProject ? 1 : 0));
+    const cleaned = pages.length
+      ? pages.filter(p => p.cleaned || p.bubbles > 0).length
+      : currentProject && currentProject.bubbles.length > 0
+        ? 1
+        : 0;
+    const translated = pages.length
+      ? pages.filter(p => p.translated).length
+      : currentProject && currentProject.dialogues.some(d => d.text.trim())
+        ? 1
+        : 0;
+    const typesetRatio =
+      currentProject && currentProject.bubbles.length > 0
+        ? Math.min(1, currentProject.dialogues.filter(d => d.text.trim()).length / currentProject.bubbles.length)
+        : translated / total;
+    return {
+      cleanPct: Math.round((cleaned / total) * 100),
+      translatePct: Math.round((translated / total) * 100),
+      typesetPct: Math.round(typesetRatio * 100),
+    };
+  }, [state?.chapter, currentProject]);
+
+  const activePreviewUrl = useMemo(() => {
+    if (activePageThumbnail) return activePageThumbnail;
+    const pageThumb = state?.chapter?.pages.find(p => p.id === state.chapter?.activePageId)?.thumbnail;
+    return pageThumb ? `data:image/png;base64,${pageThumb}` : null;
+  }, [activePageThumbnail, state?.chapter]);
+
+  const resumeTitle =
+    currentProject?.projectName ||
+    currentProject?.sourceName ||
+    state?.chapter?.pages.find(p => p.id === state.chapter?.activePageId)?.name ||
+    'Sesi aktif';
+
   return (
-    <div className="h-screen w-screen bg-[#0E1015] text-[#F3F4F6] flex flex-col select-none overflow-y-auto">
-      {/* Minimal Header (48px) */}
-      <header className="h-12 shrink-0 px-5 bg-[#111319] border-b border-[#1E222B] flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <MangaCleanLogo size={24} />
-          <div className="flex items-center gap-2.5">
-            <strong className="text-[14px] font-bold tracking-tight text-white">Yuchi</strong>
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#181B24] border border-[#252A36] text-[#9BA1AE]">
-              Digital Image Processing — Manga OCR, Inpainting &amp; Typesetting
-            </span>
+    <div className="hf-home-root" data-home-v3="true">
+      <HomeTopBar
+        onOpenCommandPalette={() => (onOpenCommandPalette ? onOpenCommandPalette() : onOpenProject())}
+        onOpenSettings={() => onOpenSettings('translation')}
+      />
+
+      <div className="hf-home-body">
+        <HomeSidebar
+          navSection={navSection}
+          activeSettingsSidebar={activeSettingsSidebar}
+          chaptersCount={projects.length}
+          onSelectNav={next => {
+            setNavSection(next);
+            if (next === 'home') setSearchQuery('');
+          }}
+          onOpenFonts={() => onOpenSettings('fonts', 'fonts')}
+          onOpenModels={() => onOpenSettings('engine', 'engine')}
+        />
+
+        <main className="hf-home-main">
+          <div className="hf-home-container">
+            {navSection === 'home' && hasActiveSession && (
+              <ResumePanel
+                title={resumeTitle}
+                pageIndex={activePageIndex}
+                pageCount={activePageCount}
+                previewUrl={activePreviewUrl}
+                stages={activeStageSummary}
+                onResume={onResumeSession}
+              />
+            )}
+
+            {navSection === 'home' && (
+              <StartDropzone
+                isDragOver={isDragOver}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onOpenProject={onOpenProject}
+                onOpenFolder={onOpenFolder}
+              />
+            )}
+
+            <StudioShelf
+              projects={projects}
+              mode={navSection}
+              filter={shelfFilter}
+              onFilterChange={setShelfFilter}
+              viewMode={shelfViewMode}
+              onViewModeChange={setShelfViewMode}
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              searchInputRef={searchInputRef}
+              onOpenProject={onSelectProjectCard}
+              onRevealInFolder={handleRevealInFolder}
+              onRelocateProject={project => void handleRelocateProject(project)}
+              onRemoveProject={handleRemoveProject}
+            />
           </div>
-        </div>
+        </main>
+      </div>
 
-        <div className="flex items-center gap-2">
-          {currentProject && (
-            <button
-              type="button"
-              onClick={onResumeSession}
-              className="h-8 px-3 rounded-md bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/40 text-[#FDA4AF] hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <span>Return to Workspace</span>
-              <ArrowRight size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Settings"
-            className="h-8 px-3 rounded-md bg-[#171A22] hover:bg-[#1E222D] border border-[#262A36] text-[#D1D5DB] hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Settings2 size={14} />
-            <span>Settings</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col items-center px-6 pb-10">
-        {/* Pipeline overview eyebrow */}
-        <div className="max-w-[680px] w-full mx-auto mt-10 mb-4 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-[#8A909E]">
-          {['Input', 'Detection & Segmentation', 'Inpainting Restoration', 'Translation Overlay', 'Export'].map(
-            (stage, idx, arr) => (
-              <React.Fragment key={stage}>
-                <span className="px-2 py-0.5 rounded bg-[#14171F] border border-[#20242F] text-[#C8CDD6]">
-                  {stage}
-                </span>
-                {idx < arr.length - 1 && <span className="text-[#525866]">→</span>}
-              </React.Fragment>
-            ),
-          )}
-        </div>
-
-        {/* Hero Input Action Zone */}
-        <div
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          data-testid="home-dropzone"
-          className={`max-w-[680px] w-full mx-auto border-2 border-dashed rounded-2xl p-10 flex flex-col items-center text-center transition-all ${
-            isDragOver
-              ? 'border-[#E11D48] bg-[#E11D48]/8 shadow-xl shadow-[#E11D48]/10'
-              : 'border-[#252A36] hover:border-[#E11D48]/50 bg-[#12151D]'
-          }`}
-        >
-          <div
-            className={`w-12 h-12 rounded-xl grid place-items-center mb-4 border transition-colors ${
-              isDragOver
-                ? 'bg-[#E11D48]/20 border-[#E11D48]/50 text-[#FB7185]'
-                : 'bg-[#181C26] border-[#262B38] text-[#E11D48]'
-            }`}
-          >
-            {isDragOver ? <Upload size={22} /> : <Sparkles size={22} />}
-          </div>
-
-          <h1 className="text-[18px] font-semibold tracking-tight text-white m-0 mb-1.5">
-            Drop Manga Pages or a Chapter Folder Here
-          </h1>
-          <p className="text-[12px] text-[#8A909E] m-0 mb-6 max-w-[440px]">
-            Supports single or multi-page <span className="text-[#D1D5DB] font-mono">PNG</span>,{' '}
-            <span className="text-[#D1D5DB] font-mono">JPG</span>,{' '}
-            <span className="text-[#D1D5DB] font-mono">WEBP</span> images and{' '}
-            <span className="text-[#D1D5DB] font-mono">.mangaclean</span> projects. Batch folders sort naturally (01, 02, 03…).
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={onOpenProject}
-              className="h-10 px-4 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] text-white text-[13px] font-semibold flex items-center gap-2 transition-colors border-0 cursor-pointer shadow-sm"
-            >
-              <ImagePlus size={16} />
-              <span>Select Images...</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenFolder}
-              className="h-10 px-4 rounded-lg bg-[#1A1E28] hover:bg-[#232836] border border-[#2C3242] text-[#E5E7EB] text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <FolderOpen size={16} />
-              <span>Select Folder (Batch)...</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Real Recent Projects Row (Zero Mock Data) */}
-        {projects.length > 0 && (
-          <section className="max-w-[680px] w-full mx-auto mt-7">
-            <div className="flex items-center justify-between mb-2.5">
-              <h2 className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#8A909E] m-0">
-                Recent Projects
-              </h2>
-              <span className="text-[11px] text-[#666C7C]">{projects.length} saved locally</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-              {projects.slice(0, 6).map(project => {
-                const cover = resolveCoverUrl(project.coverImage);
-                return (
-                  <div
-                    key={project.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onSelectProjectCard(project)}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onSelectProjectCard(project);
-                      }
-                    }}
-                    className="group relative flex items-center gap-2.5 p-2 rounded-lg bg-[#13161E] hover:bg-[#191D28] border border-[#212531] hover:border-[#323848] transition-colors cursor-pointer text-left"
-                  >
-                    <div className="w-10 h-12 rounded bg-[#0B0D12] border border-[#232730] overflow-hidden shrink-0 grid place-items-center">
-                      {cover ? (
-                        <img src={cover} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <ImagePlus size={14} className="text-[#525866]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 pr-4">
-                      <div className="text-[12px] font-semibold text-[#E5E7EB] truncate" title={project.seriesTitle}>
-                        {project.seriesTitle}
-                      </div>
-                      <div className="text-[11px] text-[#8A909E] truncate">
-                        {project.pagesCount} {project.pagesCount === 1 ? 'page' : 'pages'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={e => handleRemoveProject(e, project.id)}
-                      aria-label={`Remove ${project.seriesTitle} from recent projects`}
-                      title="Remove from recent list"
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 right-1.5 w-5 h-5 rounded grid place-items-center text-[#8A909E] hover:text-white hover:bg-[#262B38] bg-transparent border-0 cursor-pointer transition-opacity"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-      </main>
+      <HomeStatusBar connected={connected} telemetry={telemetry} onReconnect={onReconnect} />
     </div>
   );
 };

@@ -16,10 +16,11 @@ type LiveTextPreview = {
   strokeWidth: number;
   strokeColor: string;
   padding: number;
+  autoFit?: boolean;
   useLiveFallback: boolean;
 };
 
-type RegionObject = { id: string; rect: number[]; text: string; number?: number; locked?: boolean; bubbleBound?: boolean; status?: 'raw' | 'draft' | 'done' | 'error' | 'excluded'; overflow?: boolean; reorderNumber?: number | null; livePreview?: LiveTextPreview };
+type RegionObject = { id: string; rect: number[]; text: string; number?: number; locked?: boolean; bubbleBound?: boolean; shape?: 'rect' | 'rounded'; cornerRadius?: number; status?: 'raw' | 'draft' | 'done' | 'error' | 'excluded'; overflow?: boolean; reorderNumber?: number | null; livePreview?: LiveTextPreview };
 
 export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
   regions: RegionObject[]; selected: string | null; scale: number; offset: Point; width: number; height: number; imageWidth: number; imageHeight: number;
@@ -76,8 +77,15 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
       const cover = props.showCovers && raster?.coverPng ? raster.coverRect : null;
       const anchor = props.showCovers ? raster?.overlayOrigin : null;
       const showInk = raster && (!props.showCovers || !region.bubbleBound || anchor);
-      const useFallbackText = Boolean(props.typography && region.livePreview && region.text.trim() && (region.livePreview.useLiveFallback || !showInk));
+      const useFallbackText = Boolean(props.typography && region.livePreview && region.text.trim() && (region.livePreview.useLiveFallback || !showInk || Boolean(raster?.overflow)));
       const lp = region.livePreview;
+      const fallbackFontSize = lp
+        ? (lp.autoFit && raster?.effectiveSize && !lp.useLiveFallback ? raster.effectiveSize : lp.size)
+        : 14;
+      const nativeRadius = !props.typography && region.shape === 'rounded'
+        ? Math.max(0, Math.min(region.cornerRadius ?? Math.round(Math.min(width, height) * 0.24), Math.min(width, height) * 0.50))
+        : 0;
+      const borderRadiusStyle = !props.typography ? `${(nativeRadius * props.scale).toFixed(1)}px` : undefined;
       const intersects = (a: number, b: number, c: number, d: number) => a + c >= 0 && b + d >= 0 && a <= props.width && b <= props.height;
       if (!intersects(left, top, w, h) && !(cover && intersects(props.offset.x + cover[0] * props.scale, props.offset.y + cover[1] * props.scale, cover[2] * props.scale, cover[3] * props.scale))) return null;
       const active = (props.selectedIds ? props.selectedIds.has(region.id) : region.id === props.selected) && (props.showHighlight ?? props.showSelection);
@@ -87,7 +95,7 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
       const isReorderPending = Boolean(props.reorderMode && (reorderStep === null || reorderStep === undefined));
       const statusClass = region.status ? `status-${region.status}` : 'status-raw';
       return <div key={region.id} data-text-region={props.typography ? undefined : region.id} data-dialogue={props.typography ? region.id : undefined} role="button" aria-label={`${props.candidate ? 'Bubble' : props.typography ? 'Dialogue' : 'Text region'} ${String(region.number ?? index + 1).padStart(2, '0')}: ${region.text || 'empty text'}`} aria-pressed={active} tabIndex={props.enabled ? 0 : -1}
-        className={`text-region-box ${props.typography ? 'typography-region-box' : ''} ${props.candidate ? `candidate-region-box ${statusClass}` : ''} ${props.numberedText ? 'source-detection-box' : ''} ${props.reviewIds?.has(region.id) ? 'needs-review' : ''} ${active ? 'is-selected' : ''} ${isMulti ? 'is-multi-selected' : ''} ${region.overflow ? 'is-overflowing' : ''} ${isReorderAssigned ? 'is-reorder-assigned' : ''} ${isReorderPending ? 'is-reorder-pending' : ''}`} style={{ left, top, width: w, height: h, pointerEvents: props.enabled ? 'auto' : 'none', zIndex: (props.candidate || props.numberedText) && (active || isReorderAssigned) ? 3 : undefined }}
+        className={`text-region-box ${props.typography ? 'typography-region-box' : ''} ${props.candidate ? `candidate-region-box ${statusClass}` : ''} ${props.numberedText ? 'source-detection-box' : ''} ${props.reviewIds?.has(region.id) ? 'needs-review' : ''} ${active ? 'is-selected' : ''} ${isMulti ? 'is-multi-selected' : ''} ${props.typography && region.overflow ? 'is-overflowing' : ''} ${isReorderAssigned ? 'is-reorder-assigned' : ''} ${isReorderPending ? 'is-reorder-pending' : ''}`} style={{ left, top, width: w, height: h, borderRadius: borderRadiusStyle, pointerEvents: props.enabled ? 'auto' : 'none', zIndex: (props.candidate || props.numberedText) && (active || isReorderAssigned) ? 3 : undefined }}
         onPointerDown={event => begin(event, region, 'move')}
         onPointerMove={event => { const next = position(event); if (next && gesture.current?.moved) props.controller.update({ id: region.id, rect: next }); const bounds = event.currentTarget.getBoundingClientRect(); const native = { x: x + (event.clientX - bounds.left) / props.scale, y: y + (event.clientY - bounds.top) / props.scale }; if (!gesture.current) props.onPointer(native); }}
         onPointerUp={event => {
@@ -107,7 +115,7 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
           ? <span className={`candidate-number ${isReorderAssigned ? 'is-reorder-badge' : 'is-reorder-pending-badge'}`}>{isReorderAssigned ? `#${String(reorderStep).padStart(2, '0')} ✓` : 'Click'}</span>
           : <>
               {props.candidate && <span className={`candidate-number ${statusClass}`}>{String(region.number ?? index+1).padStart(2,'0')}{props.reviewIds?.has(region.id) ? ' · Review' : ''}</span>}
-              {region.overflow && <span className="overflow-warning-badge" title="Text exceeds bubble bounds">! Overflow</span>}
+              {props.typography && region.overflow && <span className="overflow-warning-badge" title="Text exceeds box bounds — resize box or click Fit Box to Text">!</span>}
             </>}
         {props.numberedText && !props.reorderMode && <span className="source-detection-number">{String(region.number ?? index+1).padStart(2,'0')}</span>}
         {cover && raster?.coverPng && <img className="typography-cover" src={`data:image/png;base64,${raster.coverPng}`} style={{ left: (cover[0] - x) * props.scale, top: (cover[1] - y) * props.scale, width: cover[2] * props.scale, height: cover[3] * props.scale }} draggable={false} alt="" />}
@@ -129,15 +137,15 @@ export const TextRegionOverlay = memo(function TextRegionOverlay(props: {
               style={{
                 width: '100%',
                 fontFamily: `"${lp.family}", "Comic Sans MS", "Plus Jakarta Sans", sans-serif`,
-                fontSize: `${Math.max(4, lp.size * props.scale)}px`,
+                fontSize: `${Math.max(4, fallbackFontSize * props.scale)}px`,
                 fontWeight: lp.weight,
                 fontStyle: lp.italic ? 'italic' : 'normal',
                 color: lp.color,
                 textAlign: lp.alignment,
                 lineHeight: lp.lineHeight,
                 whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                overflowWrap: 'anywhere',
+                wordBreak: 'normal',
+                overflowWrap: 'break-word',
                 paintOrder: 'stroke fill',
                 WebkitTextStroke: lp.strokeWidth > 0 ? `${Math.max(0.5, lp.strokeWidth * props.scale)}px ${lp.strokeColor}` : undefined,
               }}

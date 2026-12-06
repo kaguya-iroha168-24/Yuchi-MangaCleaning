@@ -27,12 +27,12 @@ from starlette.background import BackgroundTask
 
 from mangaclean.core.bubble_detector import estimate_bubble
 from mangaclean.core.bubble_review import CANDIDATE_KINDS, REVIEW_DECISIONS
-from mangaclean.core.region_graph import RegionGraph, TextRegion
+from mangaclean.core.region_graph import RegionGraph, TextRegion, image_digest
 from mangaclean.core.dialogue import Dialogue, manga_lettering
 from mangaclean.core.composition import page_composition
 from mangaclean.core.ocr_result import update_source_region
 from mangaclean.core.text_cleaning import AUTO, TELEA, WHITE, NS, restore_text, selection_mask, CleanResult, synthesize_texture_block
-from mangaclean.core.manga_inpaint import restore_manga_roi
+from mangaclean.core.manga_inpaint import restore_manga_roi, warmup_local_lama_async
 from mangaclean.services.bubble_geometry import reframe_bubble
 from mangaclean.services.manga_order import (
     _align_dialogues_order,
@@ -50,13 +50,16 @@ from mangaclean.services.detection import OPENCV, SHIMA, detect
 from mangaclean.services.detection_runtime import DetectionCancelled, detect_with_fallback
 from mangaclean.services.image_io import read_image, write_image
 from mangaclean.services.ocr import OCRCancelled, close_ocr, crop_region, ocr_config, recognize, source_text_digest
+from mangaclean.services.ogkalu_text import warmup_ogkalu_async
+from mangaclean.services.archive_io import ARCHIVE_CONTAINER_EXTS, extract_archive_pages
 from mangaclean.services.project_io import load_project, save_project
-from mangaclean.services.chapter import chapter_manifest
+from mangaclean.services.chapter import Chapter, chapter_manifest
 from backend.chapter_routes import chapter_state, open_chapter, save_chapter
 from backend.export_studio import StudioExportRequest, execute_studio_export
 from backend.system_telemetry import get_system_telemetry, validate_disk_paths, reveal_path_in_explorer
 from mangaclean.services.yuchi_process import close_detector, detection_config, warm_detector
 from mangaclean.services.typesetting import available_fonts, render_dialogue, composite_page, dialogue_cover_rect, page_artwork, clear_render_cache, close_typesetter, TypesettingUnavailable
+from mangaclean.services.text_regions import bubble_shape_radius, compute_region_corner_radius
 from mangaclean.services.export_preflight import dialogue_export_issues, write_verified_image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,16 +119,20 @@ class Document:
     def snapshot(self) -> dict:
         return dict(source=self.source, clean=self.working if self.revision or self.project_name else None,
                     source_name=self.source_name, mask=self.mask, manual_mask=self.manual_mask,
+                    healed_mask=self.healed_mask, text_clean_mask=self.text_clean_mask,
                     bubbles=self.bubbles, dialogues=self.dialogues, detection_runs=self.detection_runs,
                     region_graph=self.region_graph, active_text_id=self.active_text_id, composition=self.composition)
+
+
+HISTORY_LIMIT = 50
 
 
 class Store:
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.document: Document | None = None
-        self.undo: deque = deque(maxlen=4)
-        self.redo: deque = deque(maxlen=4)
+        self.undo: deque = deque(maxlen=HISTORY_LIMIT)
+        self.redo: deque = deque(maxlen=HISTORY_LIMIT)
         self.preview: dict | None = None
         self.job: dict | None = None
         self.cancel = threading.Event()
@@ -137,7 +144,7 @@ class Store:
 
     def frame(self, keys=None) -> dict:
         doc = self.require()
-        return {key: deepcopy(getattr(doc, key)) for key in (keys if keys is not None else ('working', 'mask', 'manual_mask', 'healed_mask', 'bubbles',
+        return {key: deepcopy(getattr(doc, key)) for key in (keys if keys is not None else ('working', 'mask', 'manual_mask', 'healed_mask', 'text_clean_mask', 'bubbles',
                 'region_graph', 'dialogues', 'detection_runs', 'active_text_id', 'composition'))}
 
     def restore(self, frame: dict) -> None:
@@ -157,41 +164,112 @@ store = Store()
 
 
 def require_auth(authorization: str | None = Header(default=None)) -> None:
-    if authorization != f"Bearer {TOKEN}":
+    if not isinstance(authorization, str) or not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
         raise HTTPException(401, "Sesi lokal tidak valid.")
 
 
 def encode_png(image: np.ndarray) -> bytes:
-    ok, payload = cv2.imencode(".png", image)
+    ok, payload = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
     if not ok:
         raise HTTPException(500, "Gambar tidak dapat dikodekan.")
     return payload.tobytes()
 
 
-def public_state() -> dict:
+def encode_jpeg(image: np.ndarray, quality: int = 88) -> bytes:
+    ok, payload = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise HTTPException(500, "Gambar tidak dapat dikodekan.")
+    return payload.tobytes()
+
+
+def _bubble_container_pixels(bubble) -> int:
+    seg = bubble.segmentation
+    if seg is None:
+        return 0
+    seg_id = id(seg)
+    if getattr(bubble, "_seg_count_id", None) == seg_id:
+        return bubble._seg_count
+    count = int(np.count_nonzero(seg))
+    bubble._seg_count_id = seg_id
+    bubble._seg_count = count
+    return count
+
+
+def _bubble_shape_radius(bubble):
+    mask = bubble.segmentation if bubble.segmentation is not None else bubble.interior
+    if mask is None:
+        return 'rect', 0
+    key = (id(mask), tuple(bubble.rect))
+    if getattr(bubble, '_shape_key', None) == key:
+        return bubble._shape_val
+    val = bubble_shape_radius(mask, bubble.rect)
+    bubble._shape_key = key
+    bubble._shape_val = val
+    return val
+
+
+def serialize_doc_regions(doc: Document) -> tuple[list[dict], list[dict]]:
+    bubble_dtos = []
+    for b in doc.bubbles:
+        b_shape, b_radius = _bubble_shape_radius(b)
+        bubble_dtos.append({
+            "id": b.id, "rect": list(b.rect), "confidence": b.confidence,
+            "source": {SHIMA: "Shima V1", "yuchi_v4": "Yuchi Fine-Tuned v4", OPENCV: "OpenCV", "manual_region": "Manual bubble region"}.get(b.provenance.get("provider"), "Loaded project / detector unknown"),
+            "manualRegion": b.provenance.get('manual_region') is True,
+            "hasAppliedMask": b.last_applied_mask is not None or b.last_before is not None,
+            "review": b.review_decision, "excluded": bool(b.provenance.get("excluded")), "kind": b.candidate_kind, "cleaning": b.cleaning_status,
+            "message": b.cleaning_message, "predictionRect": b.provenance.get('native_prediction_rect'),
+            "containerPixels": _bubble_container_pixels(b),
+            "shape": b_shape, "cornerRadius": int(b_radius),
+            "textRegions": [list(r) for r in b.text_regions],
+        })
+    region_dtos = [{"id": r.id, "rect": list(r.rect), "text": r.source_text,
+                    "origin": r.provenance.get('origin'),
+                    "shape": 'rounded' if r.provenance.get('shape') == 'rounded' else 'rect',
+                    "cornerRadius": int(r.provenance.get('corner_radius', 0) or 0),
+                    "sourceEdited": bool(r.source_text or r.provenance.get('source_manually_corrected')),
+                    "bubbleId": r.bubble_id, "kind": r.kind, "direction": r.direction,
+                    "ocr": dict(ocr) if isinstance((ocr := r.provenance.get("ocr")), dict) else ocr} for r in doc.region_graph.text_regions]
+    return bubble_dtos, region_dtos
+
+
+def doc_preview_meta(doc: Document) -> dict:
+    bubble_dtos, region_dtos = serialize_doc_regions(doc)
+    artwork = page_artwork(doc)
+    working_differs = not (
+        artwork is doc.source
+        or (doc.revision == 0 and not getattr(doc, 'composition', None) and getattr(doc, 'text_clean_mask', None) is None
+            and not any(getattr(b, 'last_applied_mask', None) is not None for b in doc.bubbles)
+            and np.array_equal(artwork, doc.source))
+    )
+    return {
+        "pageId": doc.region_graph.page_id,
+        "revision": doc.revision,
+        "width": int(doc.source.shape[1]),
+        "height": int(doc.source.shape[0]),
+        "bubbles": [b for b in bubble_dtos if not b["excluded"]],
+        "textRegions": region_dtos,
+        "readingOrder": list(doc.region_graph.reading_order),
+        "dialogues": [asdict(text) for text in doc.dialogues],
+        "workingDiffers": bool(working_differs),
+    }
+
+
+def public_state(*, include_thumbnails: bool = True) -> dict:
     doc = store.document
     if doc is None:
         return {"schema": 1, "document": None, "job": store.job}
+    bubble_dtos, region_dtos = serialize_doc_regions(doc)
     return {"schema": 1, "document": {
         "sourceName": doc.source_name, "projectName": doc.project_name, "width": int(doc.source.shape[1]),
         "height": int(doc.source.shape[0]), "revision": doc.revision, "dirty": doc.dirty, "savedPath": doc.saved_path,
-        "bubbles": [{"id": b.id, "rect": list(b.rect), "confidence": b.confidence,
-                     "source": {SHIMA: "Shima V1", "yuchi_v4": "Yuchi Fine-Tuned v4", OPENCV: "OpenCV", "manual_region": "Manual bubble region"}.get(b.provenance.get("provider"), "Loaded project / detector unknown"),
-                     "manualRegion": b.provenance.get('manual_region') is True,
-                     "hasAppliedMask": b.last_applied_mask is not None or b.last_before is not None,
-                     "review": b.review_decision, "excluded": bool(b.provenance.get("excluded")), "kind": b.candidate_kind, "cleaning": b.cleaning_status,
-                     "message": b.cleaning_message, "predictionRect": b.provenance.get('native_prediction_rect'),
-                     "containerPixels": int(np.count_nonzero(b.segmentation)) if b.segmentation is not None else 0,
-                     "textRegions": [list(r) for r in b.text_regions]} for b in doc.bubbles],
-        "textRegions": [{"id": r.id, "rect": list(r.rect), "text": r.source_text,
-                         "origin": r.provenance.get('origin'),
-                         "sourceEdited": bool(r.source_text or r.provenance.get('source_manually_corrected')),
-                         "bubbleId": r.bubble_id, "kind": r.kind, "direction": r.direction,
-                         "ocr": deepcopy(r.provenance.get("ocr"))} for r in doc.region_graph.text_regions],
+        "bubbles": bubble_dtos,
+        "textRegions": region_dtos,
         "pageId": doc.region_graph.page_id, "dialogues": [asdict(text) for text in doc.dialogues], "composition": doc.composition,
         "readingOrder": list(doc.region_graph.reading_order), "detectionRuns": doc.detection_runs[-3:],
         "canUndo": bool(store.undo), "canRedo": bool(store.redo),
-    }, "job": store.job, "chapter": chapter_state(store)}
+        "undoCount": len(store.undo), "redoCount": len(store.redo), "historyLimit": HISTORY_LIMIT,
+    }, "job": store.job, "chapter": chapter_state(store, include_thumbnails=include_thumbnails)}
 
 
 def check_idle(editing=False) -> None:
@@ -201,7 +279,7 @@ def check_idle(editing=False) -> None:
 
 async def bounded_upload(upload: UploadFile, limit: int) -> Path:
     suffix = Path(upload.filename or "").suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mangaclean"}:
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mangaclean", *ARCHIVE_CONTAINER_EXTS}:
         raise HTTPException(400, "Format berkas tidak didukung.")
     folder = CACHE / "uploads"
     folder.mkdir(parents=True, exist_ok=True)
@@ -276,16 +354,46 @@ def reveal_path_endpoint(request: Request, payload: RevealPayload):
 @app.post("/v1/open")
 async def open_file(request: Request, file: UploadFile):
     require_auth(request.headers.get("authorization"))
+    discard = request.query_params.get("discard") == "true"
     with store.lock:
         check_idle()
-        if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and request.query_params.get("discard") != "true":
+        if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and not discard:
             raise HTTPException(409, "Perubahan belum disimpan. Konfirmasi sebelum membuka berkas lain.")
     suffix = Path(file.filename or "").suffix.lower()
-    path = await bounded_upload(file, 300_000_000 if suffix == ".mangaclean" else 100_000_000)
+    is_container = suffix in ARCHIVE_CONTAINER_EXTS
+    path = await bounded_upload(file, 300_000_000 if (suffix == ".mangaclean" or is_container) else 100_000_000)
     try:
         if suffix == ".mangaclean" and chapter_manifest(path):
             with store.lock:
-                check_idle();open_chapter(__import__("types").SimpleNamespace(**globals()),path);return public_state()
+                check_idle()
+                if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and not discard:
+                    raise HTTPException(409, "Perubahan belum disimpan. Konfirmasi sebelum membuka berkas lain.")
+                open_chapter(__import__("types").SimpleNamespace(**globals()),path);return public_state()
+        if is_container:
+            extracted = extract_archive_pages(path, file.filename or "")
+            chapter = Chapter(CACHE, Document)
+            try:
+                for img_name, source in extracted:
+                    graph = RegionGraph.for_legacy(source, img_name)
+                    doc = Document(source=source, working=source.copy(), source_name=img_name,
+                                   mask=np.zeros(source.shape[:2], np.uint8), region_graph=graph, dirty=False)
+                    chapter.add(doc, raw=True)
+                    chapter.cache_put(graph.page_id, doc)
+                with store.lock:
+                    check_idle()
+                    if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and not discard:
+                        raise HTTPException(409, "Perubahan belum disimpan. Konfirmasi sebelum membuka berkas lain.")
+                    old_chapter = getattr(store, "chapter", None)
+                    chapter.activate(store, chapter.pages[0]["id"], flush=False)
+                    store.chapter = chapter
+                    if old_chapter is not None and old_chapter is not chapter and hasattr(old_chapter, "close"):
+                        old_chapter.close()
+                    store.undo.clear(); store.redo.clear(); store.preview = None
+                    clear_render_cache()
+                    return public_state()
+            except Exception:
+                chapter.close()
+                raise
         if suffix == ".mangaclean":
             data = load_project(path)
             source = data["source"]
@@ -293,15 +401,22 @@ async def open_file(request: Request, file: UploadFile):
                            source_name=data["path"], mask=data["mask"], manual_mask=data["manual_mask"],
                            bubbles=data["bubbles"], dialogues=data["dialogues"], region_graph=data["region_graph"],
                            active_text_id=data["active_text_id"], detection_runs=data["detection_runs"], composition=data['composition'],
-                           project_name=Path(file.filename or "project.mangaclean").name)
+                           project_name=Path(file.filename or "project.mangaclean").name,
+                           healed_mask=data.get("healed_mask"), text_clean_mask=data.get("text_clean_mask"))
         else:
             source = read_image(path)
             name = Path(file.filename or "page.png").name
             doc = Document(source=source, working=source.copy(), source_name=name,
                            mask=np.zeros(source.shape[:2], np.uint8), region_graph=RegionGraph.for_legacy(source, name))
         with store.lock:
+            check_idle()
+            if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and not discard:
+                raise HTTPException(409, "Perubahan belum disimpan. Konfirmasi sebelum membuka berkas lain.")
+            old_chapter = getattr(store, "chapter", None)
             store.document = doc
             store.chapter = None
+            if old_chapter is not None and hasattr(old_chapter, "close"):
+                old_chapter.close()
             store.undo.clear(); store.redo.clear(); store.preview = None
             clear_render_cache()
             return public_state()
@@ -350,38 +465,48 @@ def render_detection_mask(doc: Document) -> np.ndarray:
 
 
 @app.get("/v1/image/{kind}")
-def image(kind: str, request: Request):
+def image(kind: str, request: Request, fmt: str = "png"):
     require_auth(request.headers.get("authorization"))
+    use_jpeg = (fmt == "jpeg" and kind in ("original", "working"))
+    media_type = "image/jpeg" if use_jpeg else "image/png"
+    src_attr = "_encoded_source_jpg" if use_jpeg else "_encoded_source"
+    src_key_attr = "_encoded_source_jpg_key" if use_jpeg else "_encoded_source_key"
+    wrk_attr = "_encoded_working_jpg" if use_jpeg else "_encoded_working"
+    wrk_key_attr = "_encoded_working_jpg_key" if use_jpeg else "_encoded_working_key"
+    raw_target = None
+    cache_kind = None
+    cache_key = None
     with store.lock:
         doc = store.require()
         if kind == "original":
-            if getattr(doc, "_encoded_source_id", None) == id(doc.source) and hasattr(doc, "_encoded_source"):
-                payload = doc._encoded_source
-            else:
-                payload = encode_png(doc.source)
-                doc._encoded_source = payload
-                doc._encoded_source_id = id(doc.source)
+            src_key = (id(doc.source), doc.source.shape)
+            if getattr(doc, src_key_attr, None) == src_key and hasattr(doc, src_attr):
+                return Response(getattr(doc, src_attr), media_type=media_type, headers={"Cache-Control": "no-store"})
+            raw_target = doc.source
+            cache_kind = "original"
+            cache_key = src_key
         elif kind == "working":
             artwork = page_artwork(doc)
             if artwork is doc.source:
-                if getattr(doc, "_encoded_source_id", None) == id(doc.source) and hasattr(doc, "_encoded_source"):
-                    payload = doc._encoded_source
-                else:
-                    payload = encode_png(doc.source)
-                    doc._encoded_source = payload
-                    doc._encoded_source_id = id(doc.source)
+                src_key = (id(doc.source), doc.source.shape)
+                if getattr(doc, src_key_attr, None) == src_key and hasattr(doc, src_attr):
+                    return Response(getattr(doc, src_attr), media_type=media_type, headers={"Cache-Control": "no-store"})
+                raw_target = doc.source
+                cache_kind = "original"
+                cache_key = src_key
             else:
-                working_key = (doc.revision, id(doc.working), str(getattr(doc, "composition", None)))
-                if getattr(doc, "_encoded_working_key", None) == working_key and hasattr(doc, "_encoded_working"):
-                    payload = doc._encoded_working
-                else:
-                    payload = encode_png(artwork)
-                    doc._encoded_working = payload
-                    doc._encoded_working_key = working_key
+                cache_key = (doc.revision, id(doc.working), doc.working.shape, str(getattr(doc, "composition", None)))
+                if getattr(doc, wrk_key_attr, None) == cache_key and hasattr(doc, wrk_attr):
+                    return Response(getattr(doc, wrk_attr), media_type=media_type, headers={"Cache-Control": "no-store"})
+                raw_target = artwork.copy() if artwork is doc.working else artwork
+                cache_kind = "working"
         elif kind == "composite":
-            try: payload = encode_png(composite_page(doc))
-            except (ValueError, TypesettingUnavailable) as error: raise HTTPException(422, str(error)) from error
-        elif kind == "mask": payload = encode_png(render_detection_mask(doc))
+            try:
+                raw_target = composite_page(doc)
+            except (ValueError, TypesettingUnavailable) as error:
+                raise HTTPException(422, str(error)) from error
+        elif kind == "mask":
+            raw_target = render_detection_mask(doc)
         elif kind == "containers":
             overlay = np.zeros((*doc.source.shape[:2], 4), np.uint8)
             for bubble in doc.bubbles:
@@ -393,16 +518,29 @@ def image(kind: str, request: Request):
                 local[shape > 0, 3] = 26
                 ring = cv2.morphologyEx(shape, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
                 local[ring > 0, 3] = 180
-            payload = encode_png(overlay)
-        elif kind == "preview" and store.preview: payload = encode_png(store.preview["mask"])
+            raw_target = overlay
+        elif kind == "preview" and store.preview:
+            raw_target = store.preview["mask"].copy()
         elif kind == "preview-overlay" and store.preview:
             mask = store.preview["mask"]
             overlay = np.zeros((*mask.shape, 4), np.uint8)
             overlay[:, :, :3] = (151, 208, 102)
             overlay[:, :, 3] = np.where(mask > 0, 175, 0).astype(np.uint8)
-            payload = encode_png(overlay)
-        else: raise HTTPException(404, "Aset tidak tersedia.")
-    return Response(payload, media_type="image/png", headers={"Cache-Control": "no-store"})
+            raw_target = overlay
+        else:
+            raise HTTPException(404, "Aset tidak tersedia.")
+
+    payload = encode_jpeg(raw_target) if use_jpeg else encode_png(raw_target)
+    if cache_kind is not None:
+        with store.lock:
+            if store.document is doc:
+                if cache_kind == "original" and (id(doc.source), doc.source.shape) == cache_key:
+                    setattr(doc, src_attr, payload)
+                    setattr(doc, src_key_attr, cache_key)
+                elif cache_kind == "working" and (doc.revision, id(doc.working), doc.working.shape, str(getattr(doc, "composition", None))) == cache_key:
+                    setattr(doc, wrk_attr, payload)
+                    setattr(doc, wrk_key_attr, cache_key)
+    return Response(payload, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 class DetectRequest(BaseModel):
@@ -469,10 +607,12 @@ def start_detect(payload: DetectRequest, request: Request):
 @app.post("/v1/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, request: Request):
     require_auth(request.headers.get("authorization"))
-    if not store.job or store.job['id'] != job_id: raise HTTPException(404, "Pekerjaan tidak ditemukan.")
-    # A job-specific marker can be observed during a locked pixel operation;
+    job_snap = store.job
+    if not job_snap or job_snap.get('id') != job_id: raise HTTPException(404, "Pekerjaan tidak ditemukan.")
+    # Signal cancellation immediately without blocking behind long locked pixel operations;
     # an old cancellation cannot signal a newer job's shared event.
     store.cancel_requested_job = job_id
+    store.cancel.set()
     with store.lock:
         if not store.job or store.job["id"] != job_id: raise HTTPException(404, "Pekerjaan tidak ditemukan.")
         store.job["cancelRequested"] = True
@@ -483,17 +623,34 @@ def cancel_job(job_id: str, request: Request):
 @app.websocket("/v1/progress")
 async def progress(socket: WebSocket):
     protocols = [value.strip() for value in socket.headers.get("sec-websocket-protocol", "").split(",")]
-    if socket.headers.get("origin") not in ORIGINS or TOKEN not in protocols or "yuchi" not in protocols:
+    token_ok = any(secrets.compare_digest(p, TOKEN) for p in protocols)
+    if socket.headers.get("origin") not in ORIGINS or not token_ok or "yuchi" not in protocols:
         await socket.close(code=1008)
         return
     await socket.accept(subprotocol="yuchi")
     import asyncio
+    last_sent = object()
+    idle_ticks = 0
     try:
         while not detector_startup_cancel.is_set() and not (server and server.should_exit):
-            with store.lock: current = dict(store.job) if store.job else None
-            await socket.send_json(current)
+            # Never block uvicorn's asyncio event loop waiting on store.lock during heavy sync work.
+            acquired = store.lock.acquire(blocking=False)
+            if acquired:
+                try:
+                    current = dict(store.job) if store.job else None
+                finally:
+                    store.lock.release()
+            else:
+                job_ref = store.job
+                current = dict(job_ref) if isinstance(job_ref, dict) else None
+            if current != last_sent or idle_ticks >= 12:
+                await socket.send_json(current)
+                last_sent = deepcopy(current)
+                idle_ticks = 0
+            else:
+                idle_ticks += 1
             await asyncio.sleep(0.04)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError, ConnectionResetError, OSError):
         pass
 
 
@@ -753,6 +910,8 @@ def _resize_document_in_place(doc: Document, target_w: int, target_h: int) -> bo
 
     doc.source = cv2.resize(doc.source, (target_w, target_h), interpolation=interp)
     doc.working = cv2.resize(doc.working, (target_w, target_h), interpolation=interp)
+    for attr in ('_encoded_source', '_encoded_source_id', '_encoded_source_key', '_encoded_source_sha_key', '_encoded_working', '_encoded_working_key'):
+        doc.__dict__.pop(attr, None)
     doc.mask = _resize_mask_binary(doc.mask, target_w, target_h)
     doc.manual_mask = _resize_mask_binary(doc.manual_mask, target_w, target_h)
     doc.text_clean_mask = _resize_mask_binary(doc.text_clean_mask, target_w, target_h)
@@ -776,20 +935,28 @@ def _resize_document_in_place(doc: Document, target_w: int, target_h: int) -> bo
         b.last_before = None
         if isinstance(b.provenance, dict) and 'geometry_basis_v1' in b.provenance:
             b.provenance = {k: v for k, v in b.provenance.items() if k != 'geometry_basis_v1'}
-        b.text_regions = tuple(
-            _scale_rect_bounds(r, sx, sy, target_w, target_h, min_dim=4)
-            for r in (b.text_regions or ())
-        )
+        clamped_regions = []
+        for r in (b.text_regions or ()):
+            srx, sry, srw, srh = _scale_rect_bounds(r, sx, sy, target_w, target_h, min_dim=1)
+            cx0 = max(nx, min(nx + nw - 1, srx))
+            cy0 = max(ny, min(ny + nh - 1, sry))
+            cx1 = max(cx0 + 1, min(nx + nw, srx + srw))
+            cy1 = max(cy0 + 1, min(ny + nh, sry + srh))
+            clamped_regions.append((cx0, cy0, cx1 - cx0, cy1 - cy0))
+        b.text_regions = tuple(clamped_regions)
         scaled_bubbles.append(b)
     doc.bubbles = scaled_bubbles
 
     if doc.region_graph is not None:
         graph = deepcopy(doc.region_graph)
+        graph.source_sha256 = image_digest(doc.source)
         for region in graph.text_regions:
             scaled_r = _scale_rect_bounds(region.rect, sx, sy, target_w, target_h, min_dim=4)
             region.rect = scaled_r
             if isinstance(region.provenance, dict):
-                prov = {k: v for k, v in region.provenance.items() if k not in ('layout_rect', 'detected_rect')}
+                prov = {k: v for k, v in region.provenance.items() if k not in ('layout_rect', 'detected_rect', 'contour')}
+                if isinstance(prov.get('corner_radius'), (int, float)):
+                    prov['corner_radius'] = max(0, int(round(prov['corner_radius'] * min(sx, sy))))
                 if isinstance(prov.get('ocr'), dict):
                     prov['ocr'] = dict(prov['ocr'], region_rect=list(scaled_r))
                 region.provenance = prov
@@ -834,7 +1001,7 @@ def resize_page_route(payload: PageResizeRequest, request: Request):
                 for page_meta in chapter.pages:
                     chapter.activate(store, page_meta['id'])
                     target_doc = store.require()
-                    store.capture(('source', 'working', 'mask', 'manual_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
+                    store.capture(('source', 'working', 'mask', 'manual_mask', 'healed_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
                     _resize_document_in_place(target_doc, payload.width, payload.height)
                     page_meta.update(width=payload.width, height=payload.height)
                     chapter.flush(store)
@@ -845,7 +1012,7 @@ def resize_page_route(payload: PageResizeRequest, request: Request):
             store.preview = None
             return public_state()
 
-        store.capture(('source', 'working', 'mask', 'manual_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
+        store.capture(('source', 'working', 'mask', 'manual_mask', 'healed_mask', 'text_clean_mask', 'bubbles', 'region_graph', 'dialogues'))
         _resize_document_in_place(doc, payload.width, payload.height)
         if chapter and chapter.active == doc.region_graph.page_id:
             chapter.row(chapter.active).update(width=payload.width, height=payload.height)
@@ -1217,7 +1384,10 @@ def preview_text_region(identifier: str, payload: ActivePageRequest, request: Re
             raise HTTPException(404, 'Text region not found.')
         bubble = bubble_by_id(region.bubble_id) if region.bubble_id else None
         try:
-            mask, safe = prepare_text_selection(doc.working, region.rect, bubble)
+            mask, safe = prepare_text_selection(
+                doc.working, region.rect, bubble,
+                corner_radius=region.provenance.get('corner_radius'),
+            )
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         result = prepare_preview(mask, safe, {'strategy': 'selected text glyphs', 'warnings': [],
@@ -1271,12 +1441,22 @@ def apply_clean(payload: CleanRequest, check_cancel=None):
     except ValueError as error: raise HTTPException(422, str(error)) from error
     if result.changed_pixels == 0: raise HTTPException(422, "Tidak ada piksel berubah.")
     if check_cancel is not None: check_cancel()
-    if healing or text_only:
-        store.capture(('working', 'mask', 'bubbles') if bubbles else ('working', 'mask'))
+    if healing:
+        store.capture(('working', 'mask', 'healed_mask', 'bubbles') if bubbles else ('working', 'mask', 'healed_mask'))
+    elif text_only:
+        store.capture(('working', 'mask', 'text_clean_mask', 'bubbles') if bubbles else ('working', 'mask', 'text_clean_mask'))
     else:
         store.capture()
     doc.working = result.image
     doc.mask[mask > 0] = 0
+    if healing:
+        if doc.healed_mask is None or doc.healed_mask.shape != mask.shape:
+            doc.healed_mask = np.zeros_like(mask)
+        doc.healed_mask[mask > 0] = 255
+    if text_only:
+        if doc.text_clean_mask is None or doc.text_clean_mask.shape != mask.shape:
+            doc.text_clean_mask = np.zeros_like(mask)
+        doc.text_clean_mask[mask > 0] = 255
     for bubble in bubbles:
         x, y, w, h = bubble.rect
         bubble.last_applied_mask = mask[y:y+h, x:x+w].copy()
@@ -1286,8 +1466,6 @@ def apply_clean(payload: CleanRequest, check_cancel=None):
         bubble.cleaning_message = " ".join(check.get("warnings", []))
         bubble.provenance = dict(bubble.provenance, result_assessment=check, mask_approved=False,
                                  last_mask_edit=dict(preview['analysis']) if preview['analysis'].get('manually_edited') else None)
-    if not bubbles and not healing and not text_only:
-        if doc.manual_mask is None: doc.manual_mask = np.zeros_like(mask)
     doc.revision += 1; doc.dirty = True; store.preview = None
     return {"state": public_state(), "result": {"method": result.method, "maskedPixels": result.masked_pixels,
             "changedPixels": result.changed_pixels, "outsideChangedPixels": result.outside_changed_pixels,
@@ -1303,15 +1481,56 @@ def clean(payload: CleanRequest, request: Request):
 
 
 class DirectHealingRequest(ActivePageRequest):
-    mode: Literal['paint', 'restore']
+    mode: Literal['paint', 'restore', 'touchup']
     radius: int = Field(default=12, ge=1, le=120)
     points: list[tuple[int, int]] = Field(min_length=1, max_length=2000)
     color: tuple[int, int, int] = (255, 255, 255)
+    protectBorder: bool = True
+    autoSample: bool = True
+
+
+def _bubble_safe_touchup_mask(doc, stroke: np.ndarray, start_pt: tuple[int, int]) -> tuple[np.ndarray, np.ndarray | None]:
+    """Clip touch-up stroke to bubble interior (bridging glyph notches) so black bubble walls stay intact."""
+    height, width = stroke.shape[:2]
+    sx, sy = int(start_pt[0]), int(start_pt[1])
+    ys, xs = np.where(stroke > 0)
+    if ys.size == 0:
+        return stroke, None
+    s_x0, s_y0, s_x1, s_y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    # Closing only fills inward glyph concavities (like 'T' or ',' touching the wall) without inflating convex bubble edges
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
+    k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    safe_union = np.zeros((height, width), np.uint8)
+    started_in_bubble = False
+    for bubble in doc.bubbles:
+        bx, by, bw, bh = bubble.rect
+        if s_x1 <= bx or s_x0 >= bx + bw or s_y1 <= by or s_y0 >= by + bh:
+            continue
+        seg = getattr(bubble, 'segmentation', None)
+        if seg is None or seg.shape != (bh, bw) or not np.any(seg):
+            seg = getattr(bubble, 'interior', None)
+        if seg is None or seg.shape != (bh, bw) or not np.any(seg):
+            continue
+        closed = cv2.morphologyEx(seg, cv2.MORPH_CLOSE, k_close)
+        # Check a small neighborhood around start_pt so clicking directly on a glyph near the wall still activates border protection
+        lx, ly = sx - bx, sy - by
+        if -4 <= lx < bw + 4 and -4 <= ly < bh + 4:
+            ny0, ny1 = max(0, ly - 4), min(bh, ly + 5)
+            nx0, nx1 = max(0, lx - 4), min(bw, lx + 5)
+            if ny0 < ny1 and nx0 < nx1 and np.any(closed[ny0:ny1, nx0:nx1] > 0):
+                started_in_bubble = True
+        inner = cv2.erode(closed, k3, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        safe_union[by:by + bh, bx:bx + bw] |= inner
+    if started_in_bubble:
+        clipped = stroke & safe_union
+        if np.any(clipped):
+            return clipped, safe_union
+    return stroke, None
 
 
 @app.post("/v1/healing/direct")
 def healing_direct(payload: DirectHealingRequest, request: Request):
-    """Apply instant pure color paint or restore raw original pixels within a brush stroke."""
+    """Apply instant pure color paint, bubble-safe touch-up erase, or restore raw original pixels."""
     require_auth(request.headers.get("authorization"))
     with store.lock:
         check_idle(editing=True)
@@ -1324,16 +1543,69 @@ def healing_direct(payload: DirectHealingRequest, request: Request):
         stroke = _rasterize_stroke(height, width, payload.points, payload.radius)
         if not np.any(stroke):
             raise HTTPException(422, "Brush stroke did not affect any pixels.")
-        store.capture(('working',))
+        store.capture(('working', 'healed_mask'))
         if payload.mode == 'restore':
             doc.working[stroke > 0] = doc.source[stroke > 0]
+            if doc.healed_mask is not None and doc.healed_mask.shape == stroke.shape:
+                doc.healed_mask[stroke > 0] = 0
+            affected = int(np.count_nonzero(stroke))
+        elif payload.mode == 'touchup':
+            effective = stroke
+            safe_wall_mask = None
+            if payload.protectBorder:
+                effective, safe_wall_mask = _bubble_safe_touchup_mask(doc, stroke, payload.points[0])
+            rx0, ry0, rx1, ry1 = _roi_bounds(effective, max(14, payload.radius + 8))
+            roi_mask = effective[ry0:ry1, rx0:rx1]
+            roi_work = doc.working[ry0:ry1, rx0:rx1]
+            fill_bgr = tuple(int(max(0, min(255, c))) for c in reversed(payload.color))
+            if payload.autoSample:
+                k11 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+                ring = (cv2.dilate(roi_mask, k11) > 0) & (roi_mask == 0)
+                if safe_wall_mask is not None:
+                    ring_safe = ring & (safe_wall_mask[ry0:ry1, rx0:rx1] > 0)
+                    if np.count_nonzero(ring_safe) >= 12:
+                        ring = ring_safe
+                samples = roi_work[ring]
+                if samples.size > 0:
+                    lum = (0.114 * samples[:, 0] + 0.587 * samples[:, 1] + 0.299 * samples[:, 2]) if roi_work.ndim == 3 else samples.astype(np.float32)
+                    med_lum = float(np.median(lum))
+                    if med_lum < 90.0:
+                        sel = samples[lum <= float(np.percentile(lum, 55))]
+                    else:
+                        sel = samples[lum >= float(np.percentile(lum, 45))]
+                    if sel.size > 0:
+                        if roi_work.ndim == 3:
+                            fill_bgr = tuple(int(round(float(v))) for v in np.median(sel, axis=0))
+                        else:
+                            v = int(round(float(np.median(sel))))
+                            fill_bgr = (v, v, v)
+            alpha = cv2.GaussianBlur((roi_mask > 0).astype(np.float32), (3, 3), 0.65)
+            core = cv2.erode(roi_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))) > 0
+            alpha[core] = 1.0
+            if safe_wall_mask is not None:
+                alpha[safe_wall_mask[ry0:ry1, rx0:rx1] == 0] = 0.0
+            if roi_work.ndim == 3:
+                fill_arr = np.array(fill_bgr, dtype=np.float32).reshape(1, 1, 3)
+                blended = roi_work.astype(np.float32) * (1.0 - alpha[..., None]) + fill_arr * alpha[..., None]
+                doc.working[ry0:ry1, rx0:rx1] = np.clip(np.rint(blended), 0, 255).astype(np.uint8)
+            else:
+                blended = roi_work.astype(np.float32) * (1.0 - alpha) + float(fill_bgr[0]) * alpha
+                doc.working[ry0:ry1, rx0:rx1] = np.clip(np.rint(blended), 0, 255).astype(np.uint8)
+            if doc.healed_mask is None or doc.healed_mask.shape != effective.shape:
+                doc.healed_mask = np.zeros((height, width), np.uint8)
+            doc.healed_mask[effective > 0] = 255
+            affected = int(np.count_nonzero(effective))
         else:
             r, g, b = [max(0, min(255, int(c))) for c in payload.color]
             doc.working[stroke > 0] = (b, g, r)
+            if doc.healed_mask is None or doc.healed_mask.shape != stroke.shape:
+                doc.healed_mask = np.zeros((height, width), np.uint8)
+            doc.healed_mask[stroke > 0] = 255
+            affected = int(np.count_nonzero(stroke))
         doc.revision += 1
         doc.dirty = True
         store.preview = None
-        return {"state": public_state(), "changedPixels": int(np.count_nonzero(stroke))}
+        return {"state": public_state(), "changedPixels": affected}
 
 
 class HealingStrokeItem(BaseModel):
@@ -1344,13 +1616,19 @@ class HealingStrokeItem(BaseModel):
 
 class RoiHealRequest(ActivePageRequest):
     rect: tuple[StrictInt, StrictInt, StrictInt, StrictInt] | None = None
-    points: list[tuple[int, int]] | None = None
-    strokes: list[HealingStrokeItem] | None = None
+    points: list[tuple[int, int]] | None = Field(default=None, max_length=2000)
+    strokes: list[HealingStrokeItem] | None = Field(default=None, max_length=200)
     radius: int = Field(default=12, ge=1, le=120)
     dilation: int = Field(default=2, ge=0, le=24)
     contextPadding: int = Field(default=64, ge=16, le=128)
     method: str = AUTO
     engine: Literal['auto', 'local', 'ai', 'opencv'] = 'auto'
+
+
+@app.post("/v1/healing/warmup")
+def healing_warmup(request: Request):
+    require_auth(request.headers.get("authorization"))
+    return {"ok": True, "warming": warmup_local_lama_async()}
 
 
 @app.post("/v1/healing/roi")
@@ -1366,6 +1644,7 @@ def healing_roi(payload: RoiHealRequest, request: Request):
             raise HTTPException(409, "Page changed before healing could run.")
         if doc.composition.get("artwork_locked"):
             raise HTTPException(409, "Unlock the working artwork to heal it.")
+        start_revision = doc.revision
         height, width = doc.source.shape[:2]
         erase_mask = None
         if payload.strokes:
@@ -1378,6 +1657,7 @@ def healing_roi(payload: RoiHealRequest, request: Request):
                     erase_mask |= stroke_mask
                 else:
                     mask |= stroke_mask
+                    erase_mask[stroke_mask > 0] = 0
         elif payload.points:
             mask = _rasterize_stroke(height, width, payload.points, payload.radius)
         elif payload.rect:
@@ -1388,29 +1668,47 @@ def healing_roi(payload: RoiHealRequest, request: Request):
             mask[y:y + rh, x:x + rw] = 255
         else:
             raise HTTPException(422, "Provide brush points or a repair rectangle.")
-        if payload.dilation > 0:
-            k = payload.dilation * 2 + 1
-            mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-        if (payload.strokes or payload.points) and np.any(mask):
-            work_gray = cv2.cvtColor(doc.working, cv2.COLOR_BGR2GRAY) if doc.working.ndim == 3 else doc.working
-            outer_ring = (cv2.dilate(mask, np.ones((9, 9), np.uint8)) > 0) & (mask == 0)
-            if np.any((work_gray < 100) & (mask > 0)) and np.any(outer_ring) and float(np.median(work_gray[outer_ring])) >= 180.0:
-                snapped = outer_ring & (work_gray < 100)
-                if np.any(snapped):
-                    mask = cv2.bitwise_or(mask, cv2.dilate(snapped.astype(np.uint8) * 255, np.ones((3, 3), np.uint8)))
-        if erase_mask is not None:
-            mask[erase_mask > 0] = 0
         if not np.any(mask):
             raise HTTPException(422, "Empty healing mask.")
-        rx0, ry0, rx1, ry1 = _roi_bounds(mask, payload.contextPadding)
+        snap_pad = max(12, payload.dilation + 8)
+        sx0, sy0, sx1, sy1 = _roi_bounds(mask, snap_pad)
+        local_mask = mask[sy0:sy1, sx0:sx1]
+        if payload.dilation > 0:
+            k = payload.dilation * 2 + 1
+            local_mask = cv2.dilate(local_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        if (payload.strokes or payload.points) and np.any(local_mask):
+            work_roi = doc.working[sy0:sy1, sx0:sx1]
+            work_gray = cv2.cvtColor(work_roi, cv2.COLOR_BGR2GRAY) if work_roi.ndim == 3 else work_roi
+            outer_ring = (cv2.dilate(local_mask, np.ones((9, 9), np.uint8)) > 0) & (local_mask == 0)
+            if np.any((work_gray < 100) & (local_mask > 0)) and np.any(outer_ring) and float(np.median(work_gray[outer_ring])) >= 180.0:
+                snapped = outer_ring & (work_gray < 100)
+                if np.any(snapped):
+                    local_mask = cv2.bitwise_or(local_mask, cv2.dilate(snapped.astype(np.uint8) * 255, np.ones((3, 3), np.uint8)))
+        if erase_mask is not None:
+            local_mask[erase_mask[sy0:sy1, sx0:sx1] > 0] = 0
+        mask[sy0:sy1, sx0:sx1] = local_mask
+        if not np.any(mask):
+            raise HTTPException(422, "Empty healing mask.")
+        if payload.engine in ('auto', 'local', 'ai') and payload.method != TELEA:
+            rx0, ry0, rx1, ry1 = _healing_context_bounds(mask, payload.contextPadding, target_window=512)
+        else:
+            rx0, ry0, rx1, ry1 = _roi_bounds(mask, payload.contextPadding)
         roi_img = doc.working[ry0:ry1, rx0:rx1].copy()
-        roi_mask = mask[ry0:ry1, rx0:rx1]
-        try:
-            res = restore_manga_roi(roi_img, roi_mask, engine=payload.engine, method=payload.method, radius=2.5)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        if res.changed_pixels == 0:
-            raise HTTPException(422, "Tidak ada piksel berubah.")
+        roi_mask = mask[ry0:ry1, rx0:rx1].copy()
+        engine = payload.engine
+        method = payload.method
+
+    try:
+        res = restore_manga_roi(roi_img, roi_mask, engine=engine, method=method, radius=2.5)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if res.changed_pixels == 0:
+        raise HTTPException(422, "Tidak ada piksel berubah.")
+
+    with store.lock:
+        check_idle(editing=True)
+        if store.document is not doc or doc.revision != start_revision or doc.region_graph.page_id != payload.pageId:
+            raise HTTPException(409, "Page changed while healing was running.")
         store.capture(('working', 'healed_mask'))
         doc.working[ry0:ry1, rx0:rx1] = res.image
         if doc.healed_mask is None:
@@ -1439,7 +1737,7 @@ def undo(request: Request):
         frame = store.undo.pop()
         store.redo.append(store.frame(frame.keys()))
         store.restore(frame)
-        return dict(public_state(), imagesChanged='working' in frame or 'composition' in frame)
+        return dict(public_state(), imagesChanged='working' in frame or 'composition' in frame or 'source' in frame, sourceChanged='source' in frame)
 
 
 @app.post("/v1/redo")
@@ -1451,7 +1749,7 @@ def redo(request: Request):
         frame = store.redo.pop()
         store.undo.append(store.frame(frame.keys()))
         store.restore(frame)
-        return dict(public_state(), imagesChanged='working' in frame or 'composition' in frame)
+        return dict(public_state(), imagesChanged='working' in frame or 'composition' in frame or 'source' in frame, sourceChanged='source' in frame)
 
 
 def validated_dialogue(values, doc, existing=None):
@@ -1540,18 +1838,48 @@ def delete_text_region(identifier: str, request: Request):
         target = next((tr for tr in doc.region_graph.text_regions if tr.id == identifier), None)
         if target is None:
             raise HTTPException(404, 'Text region not found.')
-        store.capture(('region_graph', 'working'))
+        if any(d.source_region_id == identifier and d.locked for d in doc.dialogues):
+            raise HTTPException(409, 'Unlock linked dialogue layers before deleting this text region.')
+        store.capture(('region_graph', 'dialogues', 'working', 'text_clean_mask'))
         graph = deepcopy(doc.region_graph)
         graph.remove(identifier)
         doc.region_graph = graph
+        doc.dialogues = [
+            replace(d, source_region_id=None) if d.source_region_id == identifier else d
+            for d in doc.dialogues
+        ]
 
-        # Restore original artwork in this text region from doc.source (preserving healed pixels)
+        # Restore original artwork with a small safety margin (eraser/dilation may extend slightly past rect)
         x, y, w, h = target.rect
         H, W = doc.working.shape[:2]
-        x0, y0 = max(0, x), max(0, y)
-        x1, y1 = min(W, x + w), min(H, y + h)
+        pad = 4
+        x0, y0 = max(0, x - pad), max(0, y - pad)
+        x1, y1 = min(W, x + w + pad), min(H, y + h + pad)
         if x1 > x0 and y1 > y0:
-            _restore_source_rect(doc, x0, y0, x1, y1)
+            protect = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+            if doc.healed_mask is not None and doc.healed_mask.shape[:2] == (H, W):
+                protect |= doc.healed_mask[y0:y1, x0:x1] > 0
+            for surviving in graph.text_regions:
+                sx, sy, sw, sh = surviving.rect
+                ox0, oy0 = max(x0, sx), max(y0, sy)
+                ox1, oy1 = min(x1, sx + sw), min(y1, sy + sh)
+                if ox1 > ox0 and oy1 > oy0:
+                    protect[oy0 - y0:oy1 - y0, ox0 - x0:ox1 - x0] = True
+            for bubble in doc.bubbles:
+                if bubble.provenance.get('excluded'):
+                    continue
+                if bubble.last_applied_mask is None and getattr(bubble, 'cleaning_status', '') != 'Cleaned':
+                    continue
+                bx, by, bw, bh = bubble.rect
+                ox0, oy0 = max(x0, bx), max(y0, by)
+                ox1, oy1 = min(x1, bx + bw), min(y1, by + bh)
+                if ox1 > ox0 and oy1 > oy0:
+                    protect[oy0 - y0:oy1 - y0, ox0 - x0:ox1 - x0] = True
+            dst = doc.working[y0:y1, x0:x1]
+            src_patch = doc.source[y0:y1, x0:x1]
+            dst[~protect] = src_patch[~protect]
+            if doc.text_clean_mask is not None and doc.text_clean_mask.shape[:2] == (H, W):
+                doc.text_clean_mask[y0:y1, x0:x1][~protect] = 0
             store.preview = None
 
         doc.revision += 1
@@ -1674,7 +2002,16 @@ def correct_text(identifier: str, payload: TextCorrection, request: Request):
             if payload.text is not None:
                 update_source_region(graph, identifier, 'source_text', payload.text)
                 graph.region(identifier).provenance['source_manually_corrected']=True
-            if payload.rect is not None: update_source_region(graph, identifier, 'rect', payload.rect)
+            if payload.rect is not None:
+                update_source_region(graph, identifier, 'rect', payload.rect)
+                target_region = graph.region(identifier)
+                if target_region is not None:
+                    prov = {k: v for k, v in (target_region.provenance or {}).items() if k != 'contour'}
+                    linked_b = bubble_by_id(target_region.bubble_id) if target_region.bubble_id else None
+                    shape, cr = compute_region_corner_radius(doc.source, payload.rect, linked_b)
+                    prov['shape'] = shape
+                    prov['corner_radius'] = int(cr)
+                    target_region.provenance = prov
             if payload.direction is not None: update_source_region(graph, identifier, 'direction', payload.direction)
             graph.validate(doc.source.shape, doc.bubbles)
         except ValueError as error: raise HTTPException(422, str(error)) from error
@@ -1921,8 +2258,13 @@ def main() -> None:
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, access_log=False))
     def _delayed_warm() -> None:
         from time import sleep
-        sleep(2.5)
+        sleep(0.6)
         if not detector_startup_cancel.is_set():
+            warmup_ogkalu_async()
+        sleep(1.9)
+        if not detector_startup_cancel.is_set():
+            from mangaclean.core.manga_inpaint import warmup_local_lama_async
+            warmup_local_lama_async()
             warm_detector(detector_startup_cancel)
 
     threading.Thread(target=_delayed_warm, daemon=True).start()
@@ -1972,6 +2314,8 @@ from backend.workflow import register as register_workflow
 register_workflow(globals())
 from backend.translation import register as register_translation
 register_translation(globals())
+from backend.manual_bridge import register as register_manual_bridge
+register_manual_bridge(globals())
 
 
 @app.get("/v1/export/{kind}")

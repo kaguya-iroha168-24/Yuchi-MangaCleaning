@@ -262,6 +262,14 @@ export function removeRecentProject(id: string): MangaProject[] {
   return filtered;
 }
 
+export function restoreRecentProject(project: MangaProject): MangaProject[] {
+  const current = loadRecentProjects();
+  const merged = deduplicateProjects([project, ...current]);
+  const bounded = merged.length > 50 ? merged.slice(0, 50) : merged;
+  saveRecentProjects(bounded);
+  return bounded;
+}
+
 export async function validateRecentProjects(
   projects: MangaProject[],
   api: Api | null

@@ -1,26 +1,29 @@
 import { useRef, type ReactNode } from 'react';
 import {
+  AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
   Download,
   FolderOpen,
   Home,
-  Languages,
-  Loader2,
   MousePointer2,
   Paintbrush,
   PanelLeftClose,
   PanelRightClose,
   Redo2,
   Save,
+  Search,
   Settings2,
-  Sparkles,
   Type,
   Undo2,
 } from 'lucide-react';
 import type { Bubble, DocumentState, Job } from '../api';
 import type { ViewportController } from '../ui/viewport';
 import { MangaCleanLogo } from './MangaCleanIcons';
+import { HfButton, HfKbd, HfSegmented, HfStatusChip } from './ui/HyperFlowControls';
+
+export type WorkspaceStage = 'clean' | 'translate' | 'typeset' | 'qa';
 
 export type StudioTool =
   | 'select'
@@ -30,6 +33,7 @@ export type StudioTool =
   | 'mask-add'
   | 'mask-erase'
   | 'heal-brush'
+  | 'heal-touchup'
   | 'heal-pure'
   | 'heal-restore';
 export type WorkflowStep = 1 | 2 | 3 | 4;
@@ -55,7 +59,7 @@ export function ChromeButton({
   return (
     <button
       type="button"
-      className={`chrome-button ${active ? 'active' : ''}`}
+      className={`chrome-button hf-icon-btn ${active ? 'active is-active' : ''}`}
       title={label}
       aria-label={label}
       aria-pressed={active}
@@ -70,7 +74,7 @@ export function ChromeButton({
 export function WorkflowStepper({ step, onStep }: { step: WorkflowStep; onStep: (step: WorkflowStep) => void }) {
   return (
     <nav className="workflow-stepper" aria-label="Workflow stepper">
-      {(['Scan & Clean', 'Translate', 'Typeset', 'Export'] as const).map((label, index) => (
+      {(['Clean', 'Translate', 'Typeset', 'QA'] as const).map((label, index) => (
         <button
           key={label}
           aria-label={`${index + 1}. ${label}`}
@@ -104,17 +108,24 @@ export function UndoRedoMenu({
   return (
     <div className="header-history" aria-label="Undo and Redo">
       <ChromeButton label="Undo (Ctrl+Z)" disabled={!document?.canUndo || busy} onClick={onUndo}>
-        <Undo2 size={15} />
+        <Undo2 size={15} strokeWidth={1.5} />
       </ChromeButton>
       <ChromeButton label="Redo (Ctrl+Shift+Z)" disabled={!document?.canRedo || busy} onClick={onRedo}>
-        <Redo2 size={15} />
+        <Redo2 size={15} strokeWidth={1.5} />
       </ChromeButton>
       <ChromeButton label="Save Project (Ctrl+S)" disabled={!document || busy || saveBusy} onClick={onSave}>
-        <Save size={15} />
+        <Save size={15} strokeWidth={1.5} />
       </ChromeButton>
     </div>
   );
 }
+
+const STAGE_OPTIONS: ReadonlyArray<{ value: WorkspaceStage; label: string; title: string }> = [
+  { value: 'clean', label: 'Clean', title: 'Stage 01 · Clean & Inpaint' },
+  { value: 'translate', label: 'Translate', title: 'Stage 02 · OCR & AI Translation' },
+  { value: 'typeset', label: 'Typeset', title: 'Stage 03 · Live Typesetting & Style' },
+  { value: 'qa', label: 'QA', title: 'Stage 04 · QA Lightbox & Export' },
+];
 
 export function StudioHeader(props: {
   processing?: boolean;
@@ -143,126 +154,116 @@ export function StudioHeader(props: {
   cleanHint?: string;
   pages?: { number: number; previous?: () => void; next?: () => void };
   view?: ReactNode;
+  leftCollapsed?: boolean;
+  onToggleLeft?: () => void;
+  rightCollapsed?: boolean;
+  onToggleRight?: () => void;
   onHome?: () => void;
   isHome?: boolean;
+  stage?: WorkspaceStage;
+  onStageChange?: (stage: WorkspaceStage) => void;
+  chapterTitle?: string;
+  chapterChip?: { variant: 'ok' | 'warn' | 'err'; label: string; title?: string; onClick?: () => void } | null;
+  onCommandPalette?: () => void;
 }) {
   const file = props.document;
   const allPages = props.detectAll && props.pageCount > 1;
+  const currentStage: WorkspaceStage = props.stage ?? 'typeset';
+  const displayTitle = props.chapterTitle || file?.projectName || file?.sourceName || 'Yuchi';
+  const pageNumLabel = props.pages ? String(props.pages.number).padStart(2, '0') : '00';
+  const pageTotalLabel = String(Math.max(1, props.pageCount)).padStart(2, '0');
 
   return (
-    <header className="studio-header">
-      {/* Left: Home icon, Yuchi brand, Compact Page Stepper */}
-      <div className="studio-brand">
+    <header className="studio-header hf-topbar">
+      {/* Left: Home, Seal, Chapter Name, Page Stepper */}
+      <div className="hf-topbar-left">
         {props.onHome && (
           <button
             type="button"
             onClick={props.onHome}
-            className="chrome-button header-icon-btn w-8 h-8 inline-flex items-center justify-center rounded-md"
-            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
-            title="Back to Home"
+            className="hf-icon-btn"
+            title="Home Hub"
             aria-label="Home"
           >
-            <Home size={15} />
+            <Home size={16} strokeWidth={1.5} />
           </button>
         )}
-        <MangaCleanLogo size={22} />
-        <strong>Yuchi</strong>
+        <MangaCleanLogo size={24} />
+        <span className="hf-chapter-title" title={displayTitle}>
+          {displayTitle}
+        </span>
+
+        {props.pages && (
+          <div className="hf-page-stepper" role="group" aria-label="Page navigation">
+            <button
+              type="button"
+              aria-label="Previous page"
+              disabled={!props.pages.previous}
+              onClick={() => props.pages?.previous?.()}
+            >
+              <ChevronLeft size={14} strokeWidth={1.5} />
+            </button>
+            <output aria-label="Current page">
+              {pageNumLabel} / {pageTotalLabel}
+            </output>
+            <button
+              type="button"
+              aria-label="Next page"
+              disabled={!props.pages.next}
+              onClick={() => props.pages?.next?.()}
+            >
+              <ChevronRight size={14} strokeWidth={1.5} />
+            </button>
+          </div>
+        )}
       </div>
 
-      {props.pages && (
-        <div className="header-page-stepper" role="group" aria-label="Page navigation">
-          <button
-            type="button"
-            className="stepper-nav-btn"
-            aria-label="Previous page"
-            disabled={!props.pages.previous}
-            onClick={() => props.pages?.previous?.()}
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <output aria-label="Current page" className="stepper-display">
-            {props.pages.number} / {props.pageCount}
-          </output>
-          <button
-            type="button"
-            className="stepper-nav-btn"
-            aria-label="Next page"
-            disabled={!props.pages.next}
-            onClick={() => props.pages?.next?.()}
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* Center: Canvas Tools, Compact Scope Pill (1P | All), Icon-Only Scan & Translate */}
-      <div className="header-actions justify-center">
-        {props.tools}
-
-        <div
-          className="flex items-center bg-[#101218] border border-[#232732] rounded-md p-0.5 gap-0.5"
-          role="group"
-          aria-label="Pipeline Scope"
-          title="Scope: Current Page vs All Pages"
-        >
-          <button
-            type="button"
-            onClick={() => { if (allPages) props.onToggleAll(); }}
-            disabled={!props.canScan}
-            title="Scope: Current Page vs All Pages"
-            aria-label="Current Page (1P)"
-            aria-pressed={!allPages}
-            className={`h-6 px-2 rounded text-[11px] font-medium border-0 cursor-pointer transition-colors ${
-              !allPages ? 'bg-[#232836] text-white' : 'bg-transparent text-[#8A909E] hover:text-white'
-            }`}
-            style={{ minHeight: 24, padding: '0 7px' }}
-          >
-            1P
-          </button>
-          <button
-            type="button"
-            onClick={() => { if (!allPages && props.pageCount > 1) props.onToggleAll(); }}
-            disabled={!props.canScan || props.pageCount < 2}
-            title="Scope: Current Page vs All Pages"
-            aria-label="All Pages"
-            aria-pressed={allPages}
-            className={`h-6 px-2 rounded text-[11px] font-medium border-0 cursor-pointer transition-colors disabled:opacity-40 ${
-              allPages ? 'bg-[#E11D48]/20 text-[#FB7185]' : 'bg-transparent text-[#8A909E] hover:text-white'
-            }`}
-            style={{ minHeight: 24, padding: '0 7px' }}
-          >
-            All
-          </button>
-        </div>
-
-        <div className="header-pipeline-group" role="group" aria-label="Pipeline Actions">
-          <button
-            type="button"
-            className="w-8 h-8 inline-flex items-center justify-center bg-[#1A1E29] hover:bg-[#252B3B] text-[#F59E0B] border border-[#2A3040] rounded-md transition-colors cursor-pointer"
-            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
-            disabled={!props.canScan}
-            onClick={props.onProcess}
-            title="Scan & Clean (Detect + Inpaint)"
-            aria-label="Scan & Clean (Detect + Inpaint)"
-          >
-            {props.scanBusy ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-          </button>
-          <button
-            type="button"
-            className="w-8 h-8 inline-flex items-center justify-center bg-[#E11D48] hover:bg-[#BE123C] text-white rounded-md shadow-sm transition-colors cursor-pointer"
-            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0, borderColor: '#E11D48' }}
-            title="Translate (AI Translation)"
-            aria-label="Translate (AI Translation)"
-            disabled={!props.onTranslate || props.busy || props.processing}
-            onClick={() => props.onTranslate?.(allPages ? 'chapter' : 'page')}
-          >
-            {props.translateBusy ? <Loader2 size={15} className="animate-spin" /> : <Languages size={15} />}
-          </button>
-        </div>
+      {/* Center: 4-Stage Pipeline Switcher (Clean · Translate · Typeset · QA) */}
+      <div className="hf-topbar-center">
+        <HfSegmented<WorkspaceStage>
+          value={currentStage}
+          ariaLabel="Pipeline stage"
+          accentUnderline
+          className="hf-stage-switcher"
+          options={STAGE_OPTIONS}
+          onChange={next => props.onStageChange?.(next)}
+        />
       </div>
 
-      {/* Right: Undo, Redo, Save, Export Icon, Settings */}
-      <div className="header-document-actions">
+      {/* Right: Neutral Scope (1P|All), Single Chapter StatusChip, Undo/Redo/Save, Ctrl+K, Export, Settings */}
+      <div className="hf-topbar-right">
+        {file && (
+          <HfSegmented<'1p' | 'all'>
+            value={allPages ? 'all' : '1p'}
+            ariaLabel="Pipeline scope"
+            compact
+            className="hf-scope-toggle"
+            disabled={!props.canScan}
+            options={[
+              { value: '1p', label: '1P', title: 'Apply pipeline actions to current page' },
+              {
+                value: 'all',
+                label: 'All',
+                title: 'Apply pipeline actions to all chapter pages',
+                disabled: props.pageCount < 2,
+              },
+            ]}
+            onChange={next => {
+              if ((next === 'all') !== allPages) props.onToggleAll();
+            }}
+          />
+        )}
+
+        {props.chapterChip && (
+          <HfStatusChip
+            className="hf-topbar-chip"
+            variant={props.chapterChip.variant}
+            label={props.chapterChip.label}
+            title={props.chapterChip.title}
+            onClick={props.chapterChip.onClick}
+          />
+        )}
+
         <UndoRedoMenu
           document={file}
           saveBusy={props.processing}
@@ -271,19 +272,34 @@ export function StudioHeader(props: {
           onRedo={props.onRedo}
           onSave={props.onSave}
         />
-        <button
-          type="button"
-          className="chrome-button header-icon-btn w-8 h-8 inline-flex items-center justify-center rounded-md"
-          style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, padding: 0 }}
+
+        {props.onCommandPalette && (
+          <button
+            type="button"
+            className="hf-cmd-trigger"
+            onClick={props.onCommandPalette}
+            aria-label="Command Palette (Ctrl+K)"
+            title="Command Palette (Ctrl+K)"
+          >
+            <Search size={15} strokeWidth={1.5} aria-hidden="true" />
+            <HfKbd>Ctrl+K</HfKbd>
+          </button>
+        )}
+
+        <HfButton
+          variant="secondary"
+          className="hf-topbar-export"
           disabled={!file || props.busy || props.processing}
           onClick={props.onExport}
-          title="Export"
+          title="Export Studio (Ctrl+E)"
           aria-label="Export"
         >
-          <Download size={15} />
-        </button>
+          <Download size={14} strokeWidth={1.5} aria-hidden="true" />
+          <span className="hf-export-label">Export</span>
+        </HfButton>
+
         <ChromeButton label="Settings (Ctrl+,)" onClick={props.onSettings}>
-          <Settings2 size={15} />
+          <Settings2 size={16} strokeWidth={1.5} />
         </ChromeButton>
       </div>
     </header>
@@ -315,7 +331,7 @@ export function ToolRail({
         disabled={!ready || busy}
         onClick={() => onTool('select')}
       >
-        <MousePointer2 size={14} />
+        <MousePointer2 size={16} strokeWidth={1.5} />
       </ChromeButton>
       <ChromeButton
         label="Add Text Box (T)"
@@ -323,7 +339,7 @@ export function ToolRail({
         disabled={!ready || busy}
         onClick={() => onTool('text')}
       >
-        <Type size={14} />
+        <Type size={16} strokeWidth={1.5} />
       </ChromeButton>
       <ChromeButton
         label="Spot Clean Brush (B)"
@@ -331,7 +347,7 @@ export function ToolRail({
         disabled={!ready || busy}
         onClick={() => onTool('heal-brush')}
       >
-        <Paintbrush size={14} />
+        <Paintbrush size={16} strokeWidth={1.5} />
       </ChromeButton>
     </nav>
   );
@@ -355,7 +371,7 @@ export function ContextToolbar(props: {
       }}
     >
       <summary aria-label="Workspace view and options" title="Workspace view and options">
-        <PanelLeftClose size={16} />
+        <PanelLeftClose size={16} strokeWidth={1.5} />
       </summary>
       <div>
         {props.children}
@@ -365,14 +381,14 @@ export function ContextToolbar(props: {
             active={!props.leftCollapsed}
             onClick={props.onToggleLeft}
           >
-            <PanelLeftClose size={16} />
+            <PanelLeftClose size={16} strokeWidth={1.5} />
           </ChromeButton>
           <ChromeButton
             label={props.rightCollapsed ? 'Expand Inspector' : 'Collapse Inspector'}
             active={!props.rightCollapsed}
             onClick={props.onToggleRight}
           >
-            <PanelRightClose size={16} />
+            <PanelRightClose size={16} strokeWidth={1.5} />
           </ChromeButton>
         </div>
       </div>
@@ -442,46 +458,58 @@ export function PageNavigator({
   onCollapse?: () => void;
   onOpen: () => void;
 }) {
-  const translated = document?.dialogues.some(d => d.text.trim().length > 0) ?? false;
-  const cleaned =
-    (document?.bubbles.some(b => b.cleaning === 'Cleaned') ?? false) || (document?.revision ?? 0) > 0;
-  const statusClass = translated ? 'status-done' : cleaned ? 'status-draft' : 'status-raw';
-  const statusTitle = translated ? 'Translated' : cleaned ? 'Scanned & Cleaned' : 'Raw / Unprocessed';
+  const total = document?.bubbles.filter(b => !b.excluded).length ?? 0;
+  const done = document?.dialogues.filter(d => d.text.trim().length > 0).length ?? 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const isDone = total > 0 && done >= total;
 
   return (
-    <aside className="chapter-navigator" aria-label="Page Strip">
-      <div className="chapter-heading">
-        <span className="chapter-title-btn">Pages ({document ? '1/1' : '0/0'})</span>
-        <button
-          type="button"
-          className="chapter-add-btn"
-          onClick={onOpen}
-          aria-label="Add pages"
-          title="Add images"
-        >
-          +
-        </button>
+    <aside className="chapter-navigator hf-page-rail" aria-label="Page Strip">
+      <div className="hf-rail-header">
+        <span className="hf-rail-title">Pages</span>
+        <div className="hf-rail-meta">
+          <span className="hf-rail-counter">{document ? '1 / 1' : '0 / 0'}</span>
+          <button
+            type="button"
+            className="hf-rail-add"
+            onClick={onOpen}
+            aria-label="Add pages"
+            title="Add images"
+          >
+            +
+          </button>
+        </div>
       </div>
-      <div className="chapter-pages">
+      <div className="hf-rail-list">
         {document ? (
-          <div className="chapter-page active">
-            <button type="button" aria-current="page" onClick={() => {}}>
-              <div className="chapter-page-thumb">
-                {originalUrl && <img src={originalUrl} alt="Page 1 thumbnail" />}
-                <span className={`page-status-dot ${statusClass}`} title={statusTitle} />
+          <div className={`hf-rail-item is-active ${isDone ? 'is-done' : ''}`}>
+            <button type="button" className="hf-rail-item-btn" aria-current="page" onClick={() => {}}>
+              <div className="hf-rail-thumb">
+                {originalUrl && <img src={originalUrl} alt="Page 01 thumbnail" />}
               </div>
-              <span className="chapter-page-label">
-                <strong>Page 1</strong>
-                <small title={document.sourceName}>{statusTitle}</small>
-              </span>
+              <div className="hf-rail-info">
+                <span className="hf-rail-name">Page 01</span>
+                <div className="hf-rail-subrow">
+                  <span>{total > 0 ? `${done}/${total}` : 'Raw'}</span>
+                  {isDone && <Check size={12} strokeWidth={2} style={{ color: 'var(--status-ok)' }} />}
+                </div>
+                <div className="hf-rail-bar">
+                  {pct > 0 && (
+                    <div
+                      className={`hf-rail-bar-fill ${isDone ? 'is-done' : ''}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  )}
+                </div>
+              </div>
             </button>
           </div>
         ) : (
           <div className="dock-empty">
             No pages loaded.
-            <button type="button" className="studio-action" onClick={onOpen}>
-              <FolderOpen size={14} /> Open Image
-            </button>
+            <HfButton variant="secondary" onClick={onOpen}>
+              <FolderOpen size={14} strokeWidth={1.5} /> Open Image
+            </HfButton>
           </div>
         )}
       </div>
@@ -490,7 +518,6 @@ export function PageNavigator({
 }
 
 export function InspectorDock({
-  onCollapse,
   children,
 }: {
   cardTypography?: (bubble: Bubble) => ReactNode;
@@ -507,14 +534,8 @@ export function InspectorDock({
   textControls?: ReactNode;
 }) {
   return (
-    <aside className="right-dock" aria-label="Inspector">
-      <div className="dock-heading">
-        <strong>INSPECTOR</strong>
-        <ChromeButton label="Collapse Right Inspector" onClick={onCollapse}>
-          <ChevronRight size={15} />
-        </ChromeButton>
-      </div>
-      <div className="dock-panel">{children}</div>
+    <aside className="right-dock hf-inspector-inner" aria-label="Inspector">
+      {children}
     </aside>
   );
 }
@@ -524,13 +545,20 @@ export function EngineStatusBar({
   document,
   job,
   zoom,
+  zoomPercent,
+  activeContext,
   activeBubbleLabel,
-  bubbleSummary,
+  errorCount = 0,
+  onJumpError,
   onCancel,
 }: {
+  activeContext?: string;
   activeBubbleLabel?: string | null;
   bubbleSummary?: string;
   zoom?: ReactNode;
+  zoomPercent?: number;
+  errorCount?: number;
+  onJumpError?: () => void;
   connected: boolean;
   document: DocumentState | null;
   job: Job | null;
@@ -539,28 +567,49 @@ export function EngineStatusBar({
   controller: ViewportController;
   onCancel?: () => void;
 }) {
+  const leftLabel =
+    job?.status === 'running'
+      ? job.message || 'Processing…'
+      : activeContext || activeBubbleLabel || (document ? 'Ready' : connected ? 'Ready' : 'Disconnected');
+
   return (
-    <footer className="engine-statusbar" aria-label="Status bar">
-      <span className="active-badge">{activeBubbleLabel ? activeBubbleLabel : 'YUCHI PCD'}</span>
-      <span className="status-summary">
-        {job?.status === 'running'
-          ? job.message || 'Processing…'
-          : document
-            ? `${document.width}×${document.height}px · ${bubbleSummary || `${document.bubbles.length} bubbles · ${document.dialogues.length} layers`}`
-            : connected
-              ? 'Ready'
-              : 'Disconnected'}
-      </span>
-      {job?.status === 'running' && onCancel && (
-        <button
-          type="button"
-          onClick={onCancel}
-          className="h-5 px-2 rounded bg-[#2A181D] border border-[#E11D48]/50 text-[#FDA4AF] text-[10px] cursor-pointer"
-        >
-          Cancel
-        </button>
-      )}
-      <div className="ml-auto flex items-center gap-2">{zoom}</div>
+    <footer className="engine-statusbar hf-statusbar" aria-label="Status bar">
+      <div className="hf-status-left">
+        <span className="truncate">{leftLabel}</span>
+        {job?.status === 'running' && onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="hf-overflow-jump"
+            style={{ height: 20, minHeight: 20 }}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+
+      <div className="hf-status-center">
+        {typeof zoomPercent === 'number' ? `${Math.round(zoomPercent)}%` : zoom ?? (document ? '100%' : '—')}
+      </div>
+
+      <div className="hf-status-right">
+        {errorCount > 0 ? (
+          <button
+            type="button"
+            className="hf-status-err-btn is-err"
+            onClick={onJumpError}
+            title="Jump to next overflow / error (Ctrl+Shift+N)"
+          >
+            <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{errorCount} {errorCount === 1 ? 'error' : 'errors'}</span>
+          </button>
+        ) : (
+          <span className="hf-status-err-btn is-ok">
+            <Check size={12} strokeWidth={2} aria-hidden="true" />
+            <span>0 errors</span>
+          </span>
+        )}
+      </div>
     </footer>
   );
 }

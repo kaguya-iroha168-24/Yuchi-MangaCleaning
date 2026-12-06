@@ -26,26 +26,23 @@ def get_device_info() -> Dict[str, str]:
     if os.name == "nt":
         try:
             import winreg
-            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS")
-            mfg = winreg.QueryValueEx(key, "SystemManufacturer")[0].strip()
-            prod = winreg.QueryValueEx(key, "SystemProductName")[0].strip()
-            
-            # Extract baseboard if available
-            base = ""
-            try:
-                base = winreg.QueryValueEx(key, "BaseBoardProduct")[0].strip()
-            except Exception:
-                pass
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS") as key:
+                mfg = winreg.QueryValueEx(key, "SystemManufacturer")[0].strip()
+                prod = winreg.QueryValueEx(key, "SystemProductName")[0].strip()
+
+                # Extract baseboard if available
+                base = ""
+                try:
+                    base = winreg.QueryValueEx(key, "BaseBoardProduct")[0].strip()
+                except Exception:
+                    pass
 
             manufacturer = mfg
             model = prod
 
-            # Human-friendly calibration for common gaming/workstation laptops
             clean_mfg = "ASUS" if "ASUSTEK" in mfg.upper() else mfg
             clean_prod = prod
-            if "G614JU" in prod:
-                clean_prod = "ROG Strix G16 (G614JU)"
-            elif base and prod.endswith("_" + base):
+            if base and prod.endswith("_" + base):
                 clean_prod = prod[:-(len(base) + 1)]
 
             display_name = f"{clean_mfg} {clean_prod}".strip()
@@ -192,13 +189,23 @@ def get_engine_statuses(root: Path | None = None) -> Dict[str, str]:
     """Retrieve actual engine readiness status (ready | loading | standby | offline)."""
     base = root or _ROOT
     
-    # 1. Shima V1 YOLO Checkpoint
+    # 1. Shima V1 YOLO Checkpoint (check workspace-relative & config before legacy fallbacks)
     shima_ready = False
-    shima_paths = [
-        Path("E:/BagassZx/Models/MangaLens/best.pt"),
-        base / "models/shima_v1/best.pt",
-        Path("E:/BagassZx/Training/MangaClean/runs/yuchi_finetuned_v4_pilot20_phase06d_3b215c35_seed42/weights/best.pt"),
-    ]
+    shima_paths = [base / "models/shima_v1/best.pt"]
+    det_cfg = base / "configs/detection.json"
+    if det_cfg.is_file():
+        try:
+            import json as _json
+            cfg_data = _json.loads(det_cfg.read_text(encoding="utf-8"))
+            for cand in (
+                (cfg_data.get("shima_v1") or {}).get("checkpoint"),
+                cfg_data.get("checkpoint"),
+            ):
+                if cand:
+                    p = Path(cand)
+                    shima_paths.append(p if p.is_absolute() else base / p)
+        except Exception:
+            pass
     for p in shima_paths:
         if p.is_file():
             shima_ready = True
@@ -243,17 +250,17 @@ def validate_disk_paths(paths: List[str]) -> Dict[str, bool]:
 
 
 def reveal_path_in_explorer(target_path: str) -> bool:
-    """Reveal a folder or select a file in Windows File Explorer."""
+    """Reveal a folder or select a file in Windows File Explorer safely without shell execution."""
     if not target_path or os.name != "nt":
         return False
     try:
-        p = Path(target_path)
+        p = Path(target_path).resolve()
         if not p.exists():
             return False
         if p.is_file():
-            subprocess.Popen(f'explorer /select,"{p}"', shell=True)
+            subprocess.Popen(["explorer.exe", f"/select,{p}"], shell=False)
         else:
-            subprocess.Popen(f'explorer "{p}"', shell=True)
+            subprocess.Popen(["explorer.exe", str(p)], shell=False)
         return True
     except Exception:
         return False

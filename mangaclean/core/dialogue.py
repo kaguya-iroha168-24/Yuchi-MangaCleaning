@@ -19,6 +19,20 @@ def manga_lettering(width, height, page_shape, style=None):
     }
 
 
+def speech_lettering(width, height, page_shape, style=None):
+    """Clean upright comic lettering preset for automatic translation & new bubble dialogue."""
+    return {
+        'family': 'Komika Text Kaps',
+        'weight': 700,
+        'size': max(18, min(64, round(min(page_shape[:2]) * .026))),
+        'minimum_size': 8,
+        'alignment': 'center',
+        'auto_fit': True,
+        'padding': max(1, min(3, round(min(width, height) * .02))),
+        'style': {**(style or {}), 'italic': False, 'line_height': .94, 'letter_spacing': -.2},
+    }
+
+
 @dataclass
 class Dialogue:
     text: str = ''

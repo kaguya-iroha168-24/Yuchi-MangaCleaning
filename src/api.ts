@@ -1,22 +1,44 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export type Bubble = { id: string; rect: number[]; excluded?: boolean; manualRegion?: boolean; hasAppliedMask?: boolean; predictionRect: number[] | null; containerPixels: number; confidence: number | null; source: string; review: string; kind: string; cleaning: string; message: string; textRegions: number[][] };
+export type Bubble = { id: string; rect: number[]; excluded?: boolean; manualRegion?: boolean; hasAppliedMask?: boolean; predictionRect: number[] | null; containerPixels: number; confidence: number | null; source: string; review: string; kind: string; cleaning: string; message: string; textRegions: number[][]; shape?: 'rect' | 'rounded'; cornerRadius?: number };
 export type OCRProposal = { status: string; raw_text: string; edited_text: string; confidence: number | null; provider: string; model_id: string; device: string; warnings?: string[] };
-export type TextRegion = { id: string; rect: number[]; text: string; bubbleId: string | null; origin?: string | null; sourceEdited?: boolean; kind: string; direction: 'unspecified' | 'ltr' | 'rtl' | 'vertical'; ocr: OCRProposal | null };
+export type TextRegion = { id: string; rect: number[]; text: string; bubbleId: string | null; origin?: string | null; sourceEdited?: boolean; kind: string; direction: 'unspecified' | 'ltr' | 'rtl' | 'vertical'; ocr: OCRProposal | null; shape?: 'rect' | 'rounded'; cornerRadius?: number };
 export type DetectionMode = 'bubble' | 'text';
 export type DialogueStyle = { italic?: boolean; line_height?: number; letter_spacing?: number; vertical_offset?: number; rotation?: number; auto_width?: boolean; stroke_width?: number; stroke_color?: string };
 export type PageComposition = { artwork?: 'working' | 'original' | 'hidden'; artwork_locked?: boolean; brightness?: number; contrast?: number; text_mode?: 'clean' | 'overlay' };
 export type LayerPatch = { locked?: boolean; visible?: boolean; move?: 'up' | 'down' };
 export type Dialogue = { id: string; text: string; bubble_id: string | null; source_region_id: string | null; x: number; y: number; width: number; height: number; family: string; size: number; weight: number; minimum_size: number; color: string; alignment: 'left' | 'center' | 'right'; visible: boolean; auto_fit: boolean; padding: number; style?: DialogueStyle; locked?: boolean };
 export type TypographyRender = { png: string; width: number; height: number; effectiveSize: number; resolvedFamily: string; resolvedWeight: number; resolvedItalic?: boolean; layoutWidth?: number; overflow: boolean; warnings: string[]; contentRect: number[]; durationMs: number; cacheHit: boolean; coverRect?: number[] | null; coverPng?: string; overlayOrigin?: [number, number] };
-export type DocumentState = { sourceName: string; projectName: string | null; pageId: string; width: number; height: number; revision: number; dirty: boolean; canUndo: boolean; canRedo: boolean; savedPath: string | null; bubbles: Bubble[]; textRegions: TextRegion[]; dialogues: Dialogue[]; readingOrder: string[]; detectionRuns: Record<string, unknown>[]; composition?: PageComposition };
+export type DocumentState = { sourceName: string; projectName: string | null; pageId: string; width: number; height: number; revision: number; dirty: boolean; canUndo: boolean; canRedo: boolean; undoCount?: number; redoCount?: number; historyLimit?: number; savedPath: string | null; bubbles: Bubble[]; textRegions: TextRegion[]; dialogues: Dialogue[]; readingOrder: string[]; detectionRuns: Record<string, unknown>[]; composition?: PageComposition };
 export type SaveReceipt = { path: string; sha256: string; bytes: number; revision: number; verified: boolean; state: State };
 export type ExportIssue = { dialogueId: string; dialogueLabel: string; bubbleId: string | null; candidateNumber: number | null; reason: string; code: string; requestedFamily: string; requestedWeight: number; requestedSize: number; resolvedFamily: string | null; resolvedWeight: number | null; resolvedSize: number | null };
 export type ExportPreflight = { code: 'typesetting_preflight'; message: string; pageName: string; pageId: string; pageNumber: number; revision: number; issues: ExportIssue[] };
-export type Job = { id: string; type: string; status: string; progress: number; cancelRequested: boolean; stage?: string; editingAllowed?: boolean; currentPageId?: string; message?: string; error?: string; result?: Record<string, unknown> };
-export type State = { schema: number; document: DocumentState | null; job: Job | null; chapter?: ChapterState | null; imagesChanged?: boolean };
+export type Job = {
+  id: string;
+  type: string;
+  status: string;
+  progress: number;
+  cancelRequested: boolean;
+  stage?: string;
+  phase?: string;
+  phaseLabel?: string;
+  itemCurrent?: number;
+  itemTotal?: number;
+  itemUnit?: 'bubble' | 'region' | 'page' | string;
+  pageCurrent?: number;
+  pageTotal?: number;
+  engineLabel?: string;
+  startedAt?: number;
+  editingAllowed?: boolean;
+  currentPageId?: string;
+  message?: string;
+  error?: string;
+  result?: Record<string, unknown>;
+};
+export type State = { schema: number; document: DocumentState | null; job: Job | null; chapter?: ChapterState | null; imagesChanged?: boolean; sourceChanged?: boolean };
 export type Preview = { id: string; revision: number; maskPixels: number; analysis: Record<string, unknown>; bubbleId: string | null; textRegionId?: string | null };
-export type ChapterPage = { id: string; name: string; width: number; height: number; revision: number; dirty: boolean; saved?: boolean; bubbles: number; cleaned?: boolean; translated?: boolean; thumbnail: string };
+export type ChapterPage = { id: string; name: string; width: number; height: number; revision: number; dirty: boolean; saved?: boolean; bubbles: number; cleaned?: boolean; translated?: boolean; thumbnail?: string };
+export type PagePreviewMeta = { pageId: string; revision: number; width: number; height: number; bubbles: Bubble[]; textRegions: TextRegion[]; readingOrder: string[]; dialogues: Dialogue[]; workingDiffers: boolean };
 export type ChapterState = { id: string; activePageId: string; dirty: boolean; savedPath: string | null; pages: ChapterPage[] };
 
 export interface DeviceTelemetry {
@@ -129,14 +151,38 @@ export class Api {
     for (const listener of this.fontListeners) listener();
   }
 
+  private timeoutFor(path: string, method: string): number {
+    const clean = path.split('?')[0];
+    if (
+      clean === '/v1/open' ||
+      clean === '/v1/open-path' ||
+      clean === '/v1/pages/import' ||
+      clean === '/v1/pages/export' ||
+      clean === '/v1/page/resize' ||
+      clean === '/v1/healing/roi' ||
+      clean === '/v1/translation/test' ||
+      clean === '/v1/translation/settings' ||
+      clean === '/v1/translation/models' ||
+      clean.startsWith('/v1/export/') ||
+      clean.startsWith('/v1/save/')
+    ) {
+      return 300_000;
+    }
+    return method === 'POST' ? 60_000 : 30_000;
+  }
+
   private async send(path: string, method = 'GET', body?: BodyInit, contentType?: string): Promise<Response> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.session.token}` };
     if (contentType) headers['Content-Type'] = contentType;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
+    const timeoutMs = this.timeoutFor(path, method);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try { response = await fetch(`${this.session.baseUrl}${path}`, { method, headers, body, signal: controller.signal }); }
     catch {
+      if (controller.signal.aborted) {
+        throw new ApiError(`Permintaan melewati batas waktu (${method} ${path.split('?')[0]}). Backend mungkin masih memproses operasi.`, 408);
+      }
       if (path !== '/v1/typography/fonts') this.invalidateFontCatalog();
       throw new ApiError(`Koneksi backend gagal (${method} ${path.split('?')[0]}). Periksa koneksi/origin aplikasi lalu pilih Reconnect. Operasi belum dikonfirmasi; periksa keadaan proyek sebelum mencoba ulang.`);
     } finally { clearTimeout(timeout); }
@@ -174,35 +220,85 @@ export class Api {
   }
 
   async image(kind: string): Promise<string> {
-    const response = await this.send(`/v1/image/${kind}?v=${Date.now()}`);
+    const fmt = (kind === 'original' || kind === 'working') ? 'fmt=jpeg&' : '';
+    const response = await this.send(`/v1/image/${kind}?${fmt}v=${Date.now()}`);
     return URL.createObjectURL(await response.blob());
   }
 
   async pageImage(pageId: string, kind: string): Promise<string> {
-    const response = await this.send(`/v1/pages/${pageId}/image/${kind}`);
+    const fmt = (kind === 'original' || kind === 'working') ? '?fmt=jpeg' : '';
+    const response = await this.send(`/v1/pages/${pageId}/image/${kind}${fmt}`);
     return URL.createObjectURL(await response.blob());
   }
 
-  async download(kind: string): Promise<void> {
-    const response = await this.send(`/v1/export/${kind}`);
+  async pagePreviewMeta(pageId: string): Promise<PagePreviewMeta> {
+    return this.get<PagePreviewMeta>(`/v1/pages/${pageId}/preview-meta`);
+  }
+
+  async activatePage(pageId: string): Promise<State> {
+    return this.post<State>(`/v1/pages/${pageId}/activate?defer_flush=1&omit_thumbnails=1`);
+  }
+
+  async downloadFromPath(path: string, fallbackFilename: string): Promise<void> {
+    const response = await this.send(path);
     const header = response.headers.get('content-disposition') ?? '';
     const matched = /filename="?([^";]+)"?/.exec(header);
-    const filename = matched?.[1] ?? `yuchi.${kind === 'project' ? 'mangaclean' : kind}`;
+    const filename = matched?.[1] ?? fallbackFilename;
     const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename;
-    document.body.appendChild(anchor); anchor.click(); anchor.remove();
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
+  async download(kind: string): Promise<void> {
+    await this.downloadFromPath(
+      `/v1/export/${kind}`,
+      `yuchi.${kind === 'project' ? 'mangaclean' : kind}`,
+    );
+  }
+
   async exportZip(kind: 'png' | 'jpeg' = 'png'): Promise<void> {
-    const response = await this.send(`/v1/export/zip?kind=${encodeURIComponent(kind)}`);
-    const header = response.headers.get('content-disposition') ?? '';
-    const matched = /filename="?([^";]+)"?/.exec(header);
-    const filename = matched?.[1] ?? `yuchi-pages.zip`;
-    const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename;
-    document.body.appendChild(anchor); anchor.click(); anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    await this.downloadFromPath(`/v1/export/zip?kind=${encodeURIComponent(kind)}`, 'yuchi-pages.zip');
+  }
+
+  async exportCbz(kind: 'png' | 'jpeg' = 'png', scope: 'page' | 'chapter' = 'chapter'): Promise<void> {
+    await this.downloadFromPath(
+      `/v1/export/cbz?kind=${encodeURIComponent(kind)}&scope=${encodeURIComponent(scope)}`,
+      scope === 'chapter' ? 'yuchi-chapter-export.cbz' : 'yuchi-page-export.cbz',
+    );
+  }
+
+  async exportPdf(scope: 'page' | 'chapter' = 'chapter'): Promise<void> {
+    await this.downloadFromPath(
+      `/v1/export/pdf?scope=${encodeURIComponent(scope)}`,
+      scope === 'chapter' ? 'yuchi-chapter-export.pdf' : 'yuchi-page-export.pdf',
+    );
+  }
+
+  async exportKrita(scope: 'page' | 'chapter' = 'page'): Promise<void> {
+    await this.downloadFromPath(
+      `/v1/export/krita?scope=${encodeURIComponent(scope)}`,
+      scope === 'chapter' ? 'yuchi-krita-ora.zip' : 'yuchi-krita.ora',
+    );
+  }
+
+  async exportPsd(scope: 'page' | 'chapter' = 'page'): Promise<void> {
+    await this.downloadFromPath(
+      `/v1/export/psd?scope=${encodeURIComponent(scope)}`,
+      scope === 'chapter' ? 'yuchi-layered-psd.zip' : 'yuchi-layered.psd',
+    );
+  }
+
+  async reorderPages(ids: string[]): Promise<State> {
+    return this.post<State>('/v1/pages/reorder', { ids });
+  }
+
+  async deletePages(ids: string[]): Promise<State> {
+    return this.post<State>('/v1/pages/delete-batch', { ids });
   }
 
   progress(onJob: (job: Job | null) => void, onDisconnect?: () => void): () => void {
@@ -217,7 +313,13 @@ export class Api {
       socket.onmessage = event => {
         attempts = 0;
         if (event.data === previousMessage) return;
-        const job = JSON.parse(event.data) as Job | null;
+        let job: Job | null;
+        try {
+          job = JSON.parse(event.data) as Job | null;
+        } catch {
+          // Ignore malformed frame rather than crashing WS listener.
+          return;
+        }
         onJob(job);
         previousMessage = event.data;
       };
@@ -276,4 +378,18 @@ export async function fetchSystemTelemetry(api: Api | null): Promise<SystemTelem
     ram: { totalGb: 16.0, usedGb: 8.0, percent: 50 },
     engines: { backend: 'offline', yolo: 'standby', ogkalu: 'standby', inpainter: 'ready' }
   };
+}
+
+export async function pickExportDirectory(initialDir?: string): Promise<string | null> {
+  if ('__TAURI_INTERNALS__' in window) {
+    try {
+      const picked = await invoke<string | null>('pick_export_directory', {
+        initialDir: initialDir || null,
+      });
+      return picked && picked.trim() ? picked.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }

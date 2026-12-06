@@ -105,26 +105,35 @@ async function inspector(session, api) {
     useMemo: factory => factory(), useRef: () => ({ current: null }), useSyncExternalStore: (_subscribe, getSnapshot) => { currentSnapshot = getSnapshot; return getSnapshot(); },
   });
   const runtime = synthetic({ jsx, jsxs: jsx, Fragment: 'fragment' }), font = synthetic({ FontBrowser: () => null }), overlay = synthetic({ TextRegionOverlay: () => null });
+  const hfControls = await compile('../src/components/ui/HyperFlowControls.tsx');
+  await hfControls.link(async name => name === 'react' ? react : name === 'react/jsx-runtime' ? runtime : synthetic(await import(name)));
+  await hfControls.evaluate();
   const component = await compile('../src/components/Typography.tsx');
-  await component.link(async name => name === 'react' ? react : name === 'react/jsx-runtime' ? runtime : name === 'lucide-react' ? synthetic(await import(name)) : name.includes('ui/typography') ? typography : name.includes('FontBrowser') ? font : overlay);
+  await component.link(async name => name === 'react' ? react : name === 'react/jsx-runtime' ? runtime : name === 'lucide-react' ? synthetic(await import(name)) : name.includes('HyperFlowControls') ? hfControls : name.includes('ui/typography') ? typography : name.includes('FontBrowser') ? font : overlay);
   await component.evaluate();
-  const render = (selected = text, disabled = false) => { cursor = 0; return component.namespace.TypographyControls({ api, session, selected, disabled, onDelete() {}, sourceControls: null }); };
+  const render = (selected = text, disabled = false) => { cursor = 0; return component.namespace.TypographyControls({ api, session, selected, disabled, advancedOpen: true, onDelete() {}, sourceControls: null }); };
   render.cardSnapshot = () => {
     component.namespace.TypographyCardControls({ session, dialogues: [text], bubbleId: text.bubble_id, selected: text.id, disabled: false, onTarget() {} });
     return currentSnapshot;
   };
+  render.hf = hfControls.namespace;
   return render;
 }
-function nodes(node) { if (Array.isArray(node)) return node.flatMap(nodes); if (!node || typeof node !== 'object') return []; return [node, ...nodes(node.props?.children)]; }
-const slider = (tree, label) => nodes(tree).find(node => node.type === 'input' && node.props['aria-label'] === label);
+function nodes(node) {
+  if (Array.isArray(node)) return node.flatMap(nodes);
+  if (!node || typeof node !== 'object') return [];
+  const expanded = typeof node.type === 'function' ? node.type(node.props) : node;
+  if (!expanded || typeof expanded !== 'object') return [node];
+  return [node, expanded, ...nodes(expanded.props?.children)];
+}
 
-test('inspector font slider updates size without dropping dialogue text',async()=>{
+test('inspector font scrubber updates size without dropping dialogue text',async()=>{
   const committed=[];const session=new TypographySession();
   const api={fontCatalog:async()=>({fonts:[]}),subscribeFontCatalog:()=>()=>{},post:async(path,fields)=>{if(path.includes('preview'))return layer;committed.push(fields);return {document:page([{id:text.id,...fields}])};}};
   session.configure(api,page(),callbacks);const render=await inspector(session,api);const tree=render();
-  const sizeSlider = slider(tree, 'Font size slider');
-  assert.ok(sizeSlider,'Inspector font size slider is missing');
-  sizeSlider.props.onChange({ target: { value: String(text.size + 10) } });
+  const sizeScrubber = nodes(tree).find(node => node.type === render.hf.HfScrubber && node.props.label === 'Size');
+  assert.ok(sizeScrubber,'Inspector font size scrubber is missing');
+  sizeScrubber.props.onChange(text.size + 10);
   await session.flush();assert.equal(committed.at(-1).size,text.size+10);
   assert.equal(committed.at(-1).text,text.text);session.dispose();
 });
@@ -139,13 +148,15 @@ test('inspector color controls honor disabled state and reuse font catalog subsc
   };
   session.configure(api, page(), callbacks);
   const render = await inspector(session, api);
+  const findSwatch = (tree, label) => nodes(tree).find(node => node.type === render.hf.HfColorSwatch && node.props.label === label);
+  const findSize = tree => nodes(tree).find(node => node.type === render.hf.HfScrubber && node.props.label === 'Size');
   let tree = render();
-  assert.ok(slider(tree, 'Typography text color'));
-  assert.ok(slider(tree, 'Typography stroke color'));
+  assert.ok(findSwatch(tree, 'Text color'));
+  assert.ok(findSwatch(tree, 'Stroke color'));
   tree = render(text, true);
-  assert.equal(slider(tree, 'Typography text color').props.disabled, true);
-  assert.equal(slider(tree, 'Font size slider').props.disabled, true);
-  assert.equal(slider(render(null), 'Font size slider').props.disabled, true);
+  assert.equal(findSwatch(tree, 'Text color').props.disabled, true);
+  assert.equal(findSize(tree).props.disabled, true);
+  assert.equal(findSize(render(null)).props.disabled, true);
   assert.equal(fontRequests, 1);
   assert.equal(subscriptions, 1);
   session.dispose();

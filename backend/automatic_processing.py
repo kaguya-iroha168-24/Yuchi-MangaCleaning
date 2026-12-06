@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 
 
-def clean_page(m, check_cancel, *, method: str | None = None):
+def clean_page(m, check_cancel, *, method: str | None = None, on_progress=None):
     """Clean eligible candidates once; caller holds the store lock and job guard."""
     store = m.store
     doc = store.require()
@@ -20,8 +20,12 @@ def clean_page(m, check_cancel, *, method: str | None = None):
         for bubble in doc.bubbles:
             skip(bubble, ['Working artwork is locked.'])
         return summary
-    for bubble in doc.bubbles:
+    total_bubbles = len(doc.bubbles)
+    for idx, bubble in enumerate(doc.bubbles, 1):
         check_cancel()
+        if on_progress is not None:
+            try: on_progress('analyze', idx, total_bubbles, 'Analyzing bubble mask')
+            except Exception: pass
         if bubble.provenance.get('excluded'):
             skip(bubble, ['Excluded from automatic processing.'])
             continue
@@ -53,6 +57,9 @@ def clean_page(m, check_cancel, *, method: str | None = None):
     check_cancel()
     committed = False
     if proposals:
+        if on_progress is not None:
+            try: on_progress('inpaint', len(proposals), max(len(proposals), total_bubbles), f'Inpainting {len(proposals)} bubble{"s" if len(proposals) != 1 else ""}')
+            except Exception: pass
         mask = m.np.zeros_like(doc.mask)
         safe = m.np.zeros_like(doc.mask)
         for proposal in proposals:
@@ -84,6 +91,9 @@ def clean_page(m, check_cancel, *, method: str | None = None):
                     summary['cleanedIds'].append(identifier)
                     records[identifier] = dict(status='cleaned', resultStatus=assessment.get('status'),
                         semantic_verification=False)
+            if on_progress is not None:
+                try: on_progress('done', total_bubbles, max(1, total_bubbles), 'Finalizing cleaned page')
+                except Exception: pass
         finally:
             if store.preview is not None and store.preview['id'] == preview['id']:
                 store.preview = None

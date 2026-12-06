@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import unittest
 import numpy as np
-from backend.main import Document, Store
+from backend.main import Document, HISTORY_LIMIT, Store
 from mangaclean.core.dialogue import Dialogue
 from mangaclean.core.region_graph import RegionGraph
 from mangaclean.services.chapter import Chapter
@@ -89,15 +89,21 @@ class NavigationPersistence(unittest.TestCase):
             self.chapter.flush(self.store)
             self.assertEqual(writes.call_count, 2)
 
-    def test_more_than_four_edits_keep_existing_bounded_history(self):
-        for n in range(7):
+    def test_deep_history_exceeding_limit_stays_bounded_and_survives_navigation(self):
+        total_edits = HISTORY_LIMIT + 5
+        for n in range(total_edits):
             self.edit(str(n))
         self.chapter.activate(self.store, self.ids[1])
         self.chapter.activate(self.store, self.ids[0])
-        self.assertEqual(len(self.store.undo), 4)
-        self.assertEqual(self.store.document.dialogues[0].text, '6')
+        self.assertEqual(len(self.store.undo), HISTORY_LIMIT)
+        self.assertEqual(self.store.document.dialogues[0].text, str(total_edits - 1))
         self.store.restore(self.store.undo.pop())
-        self.assertEqual(self.store.document.dialogues[0].text, '5')
+        self.assertEqual(self.store.document.dialogues[0].text, str(total_edits - 2))
+        # All remaining frames unwind cleanly without losing older steps beyond the old 4-step cap
+        for expected in range(total_edits - 3, total_edits - HISTORY_LIMIT - 2, -1):
+            self.store.restore(self.store.undo.pop())
+            self.assertEqual(self.store.document.dialogues[0].text, str(expected))
+        self.assertEqual(len(self.store.undo), 0)
 
     def test_redo_survives_navigation_after_undo(self):
         self.edit('first')

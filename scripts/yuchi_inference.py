@@ -82,7 +82,7 @@ def segment_native(model,image,request,device):
                     else:
                         ys, xs = np.where(mask)
                         x, y, w, h = int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
-                    ok,encoded=cv2.imencode('.png',mask[y:y+h,x:x+w].astype(np.uint8)*255)
+                    ok,encoded=cv2.imencode('.png',mask[y:y+h,x:x+w].astype(np.uint8)*255,[cv2.IMWRITE_PNG_COMPRESSION,1])
                     if not ok:raise ValueError('Could not encode native container mask.')
                     payload=base64.b64encode(encoded.tobytes()).decode('ascii')
                 else:x=y=w=h=0;payload=''

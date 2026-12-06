@@ -10,6 +10,7 @@ export function FontBrowser({ fonts, value, disabled, onSelect }: { fonts: FontE
   const shown = useMemo(() => fonts.filter(font => font.family.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [fonts, query]);
   const current = fonts.find(font => font.family === value);
   return <div className="font-browser"><span>Font family</span><button ref={trigger} type="button" aria-label="Typography font family" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>{value} · {current?.status ?? 'Missing'}</button>
+    {open && <div className="font-browser-backdrop" aria-hidden="true" onClick={close} />}
     {open && <div className="font-browser-panel" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {

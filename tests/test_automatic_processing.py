@@ -280,6 +280,133 @@ class InpaintMethodForwardingTests(unittest.TestCase):
         self.assertGreater(ns_res.changed_pixels, 0)
         self.assertEqual(ns_res.outside_changed_pixels, 0)
 
+    def test_narrow_vertical_bubble_cleans_wide_word_without_touching_outline(self):
+        from mangaclean.core.bubble_detector import Bubble
+        from mangaclean.core.text_cleaning import WHITE
+        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+
+        page = np.full((240, 120, 3), 255, np.uint8)
+        shape_full = np.zeros((210, 70), np.uint8)
+        cv2.ellipse(shape_full, (35, 105), (24, 92), 0, 0, 360, 255, -1)
+        outline_mask = np.zeros((240, 120), np.uint8)
+        cv2.ellipse(outline_mask, (25 + 35, 15 + 105), (26, 94), 0, 0, 360, 255, 2)
+        page[outline_mask > 0] = (15, 15, 15)
+        # Render tight uppercase text so glyph anti-aliasing connects across letters near the 3px inner edge
+        cv2.putText(page, 'THANKS', (37, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (10, 10, 10), 1, cv2.LINE_AA)
+        cv2.putText(page, 'FOR', (46, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (10, 10, 10), 1, cv2.LINE_AA)
+
+        eroded_7 = cv2.erode(shape_full, np.ones((7, 7), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        bubble = Bubble((25, 15, 70, 210), eroded_7, np.zeros_like(eroded_7), segmentation=shape_full)
+        proposal = prepare_bubble(page, bubble, np.zeros(page.shape[:2], np.uint8))
+        safety = automatic_clean_safety(page, proposal)
+        self.assertTrue(safety['safe'], safety)
+        result, checks = execute(page, proposal.mask, WHITE, 2.0, proposal.safe, [proposal], restore_text)
+        chk = checks[bubble.id]
+        self.assertEqual(chk['border_risk_pixels'], 0)
+        self.assertEqual(result.outside_changed_pixels, 0)
+        # Word 'THANKS' band inside interior must be cleaned cleanly
+        thanks_band = cv2.cvtColor(result.image[105:125, 36:84], cv2.COLOR_BGR2GRAY)
+        safe_band = proposal.safe[105:125, 36:84] > 0
+        self.assertTrue(np.all(thanks_band[safe_band] >= 240), f'Min gray left in THANKS band: {thanks_band[safe_band].min()}')
+
+    def test_rect_box_cleans_tight_text_with_aa_halo_near_border_without_border_damage(self):
+        from mangaclean.core.bubble_detector import Bubble
+        from mangaclean.core.text_cleaning import WHITE
+        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+
+        page = np.full((190, 110, 3), 255, np.uint8)
+        # 2px black rectangular frame: interior white sits at x=12..92, y=12..171
+        page[10:12, 10:96] = 0
+        page[172:174, 10:96] = 0
+        page[10:174, 10:12] = 0
+        page[10:174, 94:96] = 0
+        # Anti-aliased inner wall edge outside segmentation contour
+        page[12:172, 93] = 176
+
+        # Place 'KED' ending at x=91 (2px inside frame) with a gray=197 AA pixel at x=92 bridging to x=93
+        cv2.putText(page, 'I', (48, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 10, 10), 2)
+        cv2.putText(page, 'LOOKED', (20, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (10, 10, 10), 2)
+        # Draw explicit right vertical stroke of 'D' at x=91 and bridge it with gray=197 at x=92
+        page[80:93, 91] = (10, 10, 10)
+        page[83:85, 92] = (197, 197, 197)
+
+        # Also draw a genuine dark stroke crossing from outside artwork into the 3x3 safe edge at left wall
+        page[30:32, 6:14] = (20, 20, 20)
+
+        bx, by, bw, bh = 6, 6, 94, 172
+        shape_full = np.zeros((bh, bw), np.uint8)
+        shape_full[6:166, 6:87] = 255  # global x=12..92, y=12..171
+        eroded_7 = cv2.erode(shape_full, np.ones((7, 7), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        bubble = Bubble((bx, by, bw, bh), eroded_7, np.zeros_like(eroded_7), segmentation=shape_full)
+
+        proposal = prepare_bubble(page, bubble, np.zeros(page.shape[:2], np.uint8))
+        self.assertGreater(proposal.analysis['protected_ink_pixels'], 0)
+        safety = automatic_clean_safety(page, proposal)
+        self.assertTrue(safety['safe'], safety)
+
+        result, checks = execute(page, proposal.mask, WHITE, 2.0, proposal.safe, [proposal], restore_text)
+        chk = checks[bubble.id]
+        self.assertEqual(chk['border_risk_pixels'], 0)
+        self.assertEqual(chk['potential_remnant_pixels'], 0)
+        self.assertEqual(result.outside_changed_pixels, 0)
+
+        # Rightmost 'D' stroke at x=91 and 'LOOKED' text inside safe interior must be wiped clean
+        after_gray = cv2.cvtColor(result.image[78:95, 18:92], cv2.COLOR_BGR2GRAY)
+        safe_band = proposal.safe[78:95, 18:92] > 0
+        self.assertTrue(np.all(after_gray[safe_band] >= 240), f'Min gray left in LOOKED: {after_gray[safe_band].min()}')
+        # Border and dark stroke crossing border must remain untouched
+        np.testing.assert_array_equal(result.image[10:174, 94:96], page[10:174, 94:96])
+        np.testing.assert_array_equal(result.image[30:32, 6:14], page[30:32, 6:14])
+
+    def test_dense_multiline_narration_box_cleans_automatically_above_45_percent_mask_coverage(self):
+        from mangaclean.core.bubble_detector import Bubble
+        from mangaclean.core.text_cleaning import WHITE
+        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+
+        page = np.full((220, 126, 3), 255, np.uint8)
+        page[10:12, 10:116] = 0
+        page[208:210, 10:116] = 0
+        page[10:210, 10:12] = 0
+        page[10:210, 114:116] = 0
+
+        lines = [
+            "I CAN'T",
+            'REMEMBER',
+            'WHAT I...',
+            'NO, WHAT',
+            'MY SISTER',
+            'MIGHT BE',
+            'THINKING',
+            'BACK THEN',
+            'IN THOSE',
+            'DAYS NOW.',
+        ]
+        for idx, line in enumerate(lines):
+            y_pos = 26 + idx * 19
+            cv2.putText(page, line, (15, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (12, 12, 12), 2)
+
+        bx, by, bw, bh = 6, 6, 114, 208
+        shape_full = np.zeros((bh, bw), np.uint8)
+        shape_full[6:202, 6:108] = 255
+        eroded_7 = cv2.erode(shape_full, np.ones((7, 7), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        bubble = Bubble((bx, by, bw, bh), eroded_7, np.zeros_like(eroded_7), segmentation=shape_full)
+
+        proposal = prepare_bubble(page, bubble, np.zeros(page.shape[:2], np.uint8))
+        frac = proposal.analysis['masked_fraction']
+        self.assertGreater(frac, 0.45)
+        self.assertLess(frac, 0.62)
+
+        safety = automatic_clean_safety(page, proposal)
+        self.assertTrue(safety['safe'], safety)
+        self.assertEqual(proposal.analysis['warnings'], [])
+
+        result, checks = execute(page, proposal.mask, WHITE, 2.0, proposal.safe, [proposal], restore_text)
+        chk = checks[bubble.id]
+        self.assertEqual(chk['status'], 'Cleaned')
+        self.assertEqual(chk['border_risk_pixels'], 0)
+        self.assertEqual(chk['potential_remnant_pixels'], 0)
+        self.assertEqual(result.outside_changed_pixels, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

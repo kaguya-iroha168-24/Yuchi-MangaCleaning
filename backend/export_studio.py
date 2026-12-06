@@ -1,4 +1,4 @@
-"""Publisher & Krita Layered Export Studio builders (.ora, .epub, .cbz, flat sequence)."""
+"""Publisher, Krita (.ora), Layered PSD (.psd), PDF, CBZ & Flat Export Studio builders."""
 from __future__ import annotations
 
 import base64
@@ -9,6 +9,7 @@ import io
 import math
 import re
 from pathlib import Path
+import struct
 from typing import Any, Literal
 from uuid import uuid4
 import xml.etree.ElementTree as ET
@@ -59,7 +60,7 @@ class FlatImageOptions(BaseModel):
 
 
 class StudioExportRequest(BaseModel):
-    format: Literal["krita", "epub", "cbz", "flat"]
+    format: Literal["krita", "psd", "pdf", "epub", "cbz", "flat"]
     scope: Literal["all", "approved", "current", "range"] = "all"
     rangeExpr: str = ""
     approvedPageIds: list[str] = Field(default_factory=list)
@@ -161,13 +162,23 @@ def _render_typeset_rgba_layers(doc, *, split_bubbles: bool = False) -> tuple[Im
             if overlay_mode and rendered.get("coverRect") and rendered.get("coverPng"):
                 cx, cy, _, _ = rendered["coverRect"]
                 cover_bytes = base64.b64decode(rendered["coverPng"])
-                cover_img = Image.open(io.BytesIO(cover_bytes)).convert("RGBA")
-                merged.alpha_composite(cover_img, dest=(max(0, int(cx)), max(0, int(cy))))
-                if layer_canvas is not None:
-                    layer_canvas.alpha_composite(cover_img, dest=(max(0, int(cx)), max(0, int(cy))))
+                with Image.open(io.BytesIO(cover_bytes)) as raw_cover:
+                    cover_img = raw_cover.convert("RGBA")
+                cdx, cdy = int(cx), int(cy)
+                c_src_x, c_src_y = max(0, -cdx), max(0, -cdy)
+                c_dst_x, c_dst_y = max(0, cdx), max(0, cdy)
+                c_crop_w = min(cover_img.width - c_src_x, w - c_dst_x)
+                c_crop_h = min(cover_img.height - c_src_y, h - c_dst_y)
+                if c_crop_w > 0 and c_crop_h > 0:
+                    if c_src_x or c_src_y or c_crop_w != cover_img.width or c_crop_h != cover_img.height:
+                        cover_img = cover_img.crop((c_src_x, c_src_y, c_src_x + c_crop_w, c_src_y + c_crop_h))
+                    merged.alpha_composite(cover_img, dest=(c_dst_x, c_dst_y))
+                    if layer_canvas is not None:
+                        layer_canvas.alpha_composite(cover_img, dest=(c_dst_x, c_dst_y))
 
             rgba_bytes = base64.b64decode(rendered["png"])
-            glyph_img = Image.open(io.BytesIO(rgba_bytes)).convert("RGBA")
+            with Image.open(io.BytesIO(rgba_bytes)) as raw_glyph:
+                glyph_img = raw_glyph.convert("RGBA")
             dx, dy = math.floor(dialogue.x), math.floor(dialogue.y)
 
             # Handle negative/out-of-bounds crop cleanly before alpha_composite
@@ -319,20 +330,200 @@ def build_ora_file(doc, output_path: Path, opts: KritaOptions) -> list[str]:
     return warnings
 
 
+def _packbits_encode_row(row: bytes) -> bytes:
+    """Encode a single raster scanline using Adobe/Apple PackBits RLE."""
+    n = len(row)
+    out = bytearray()
+    i = 0
+    while i < n:
+        if i + 1 < n and row[i] == row[i + 1]:
+            run_val = row[i]
+            run_len = 2
+            while i + run_len < n and run_len < 128 and row[i + run_len] == run_val:
+                run_len += 1
+            if run_len >= 3 or (i + run_len == n) or (i + run_len + 1 < n and row[i + run_len] == row[i + run_len + 1]):
+                out.append((257 - run_len) & 0xFF)
+                out.append(run_val)
+                i += run_len
+                continue
+        lit_start = i
+        i += 1
+        while i < n and (i - lit_start) < 128:
+            if i + 2 < n and row[i] == row[i + 1] == row[i + 2]:
+                break
+            i += 1
+        lit_len = i - lit_start
+        out.append((lit_len - 1) & 0xFF)
+        out.extend(row[lit_start:i])
+    return bytes(out)
+
+
+def _encode_rle_rows(channel_2d: np.ndarray) -> tuple[list[int], bytes]:
+    """PackBits-encode all scanlines of a uint8 2D channel plane."""
+    h = channel_2d.shape[0]
+    counts: list[int] = []
+    chunks = bytearray()
+    arr = np.ascontiguousarray(channel_2d, dtype=np.uint8)
+    for y in range(h):
+        packed = _packbits_encode_row(arr[y].tobytes())
+        counts.append(len(packed))
+        chunks.extend(packed)
+    return counts, bytes(chunks)
+
+
+def build_psd_file(doc, output_path: Path, opts: KritaOptions | None = None) -> list[str]:
+    """
+    Build a layered Adobe Photoshop (.psd) file (readable by Krita, Photopea, CSP, Photoshop).
+    Layers are stored bottom-to-top: Original Raw -> Cleaned Artwork -> Typeset Text -> SFX Redraw.
+    """
+    cfg = opts or KritaOptions()
+    h, w = doc.source.shape[:2]
+    warnings: list[str] = []
+
+    raw_img = _bgr_to_pil_rgba(doc.source)
+    cleaned_img = _build_cleaned_layer(doc, cfg.cleanedPatchOnly)
+    typeset_merged, typeset_splits, text_warnings = _render_typeset_rgba_layers(
+        doc, split_bubbles=cfg.splitTypesetBubbles
+    )
+    warnings.extend(text_warnings)
+    sfx_blank = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    # Build layer stack in Adobe PSD bottom-to-top order
+    layers: list[tuple[str, Image.Image, bool]] = [
+        ("1 - Original Raw", raw_img, cfg.includeOriginal),
+        ("2 - Cleaned Artwork", cleaned_img, cfg.includeCleaned),
+    ]
+    if cfg.splitTypesetBubbles and typeset_splits:
+        for idx, (label, bubble_img) in enumerate(typeset_splits, start=1):
+            layers.append((f"3.{idx:02d} - {label}", bubble_img, cfg.includeTypeset))
+    else:
+        layers.append(("3 - Typeset Text", typeset_merged, cfg.includeTypeset))
+    layers.append(("4 - SFX Redraw", sfx_blank, cfg.includeRedrawSfx))
+
+    # Pre-encode all layers' A(-1), R(0), G(1), B(2) channels
+    layer_records = bytearray()
+    layer_channel_blobs = bytearray()
+    channel_order = ((-1, 3), (0, 0), (1, 1), (2, 2))  # (psd_channel_id, rgba_index)
+
+    for name, pil_layer, visible in layers:
+        rgba = np.asarray(pil_layer.convert("RGBA"), dtype=np.uint8)
+        chan_infos = bytearray()
+        for ch_id, rgba_idx in channel_order:
+            row_counts, packed_pixels = _encode_rle_rows(rgba[:, :, rgba_idx])
+            chan_blob = bytearray()
+            chan_blob.extend(struct.pack(">H", 1))  # RLE compression
+            for cnt in row_counts:
+                chan_blob.extend(struct.pack(">H", cnt))
+            chan_blob.extend(packed_pixels)
+            chan_infos.extend(struct.pack(">hI", ch_id, len(chan_blob)))
+            layer_channel_blobs.extend(chan_blob)
+
+        layer_records.extend(struct.pack(">iiii", 0, 0, h, w))
+        layer_records.extend(struct.pack(">H", 4))
+        layer_records.extend(chan_infos)
+        layer_records.extend(b"8BIMnorm")
+        flags = 0 if visible else 2
+        layer_records.extend(struct.pack(">BBBB", 255, 0, flags, 0))
+
+        name_bytes = name.encode("latin-1", errors="replace")[:255]
+        pascal = bytes([len(name_bytes)]) + name_bytes
+        if len(pascal) % 4 != 0:
+            pascal += b"\x00" * (4 - (len(pascal) % 4))
+
+        extra = bytearray()
+        extra.extend(struct.pack(">I", 0))  # Layer mask data length
+        extra.extend(struct.pack(">I", 0))  # Layer blending ranges length
+        extra.extend(pascal)
+        layer_records.extend(struct.pack(">I", len(extra)))
+        layer_records.extend(extra)
+
+    layer_info_body = bytearray()
+    layer_info_body.extend(struct.pack(">h", len(layers)))
+    layer_info_body.extend(layer_records)
+    layer_info_body.extend(layer_channel_blobs)
+    if len(layer_info_body) % 2 == 1:
+        layer_info_body.append(0)
+
+    layer_and_mask = bytearray()
+    layer_and_mask.extend(struct.pack(">I", len(layer_info_body)))
+    layer_and_mask.extend(layer_info_body)
+    layer_and_mask.extend(struct.pack(">I", 0))  # Global layer mask info length
+
+    # Composite RGB fallback for previews/viewers
+    merged = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+    for _, pil_layer, visible in layers:
+        if visible:
+            merged.alpha_composite(pil_layer)
+    merged_rgb = np.asarray(merged.convert("RGB"), dtype=np.uint8)
+    comp_counts = bytearray()
+    comp_pixels = bytearray()
+    for ch_idx in range(3):
+        cnts, packed = _encode_rle_rows(merged_rgb[:, :, ch_idx])
+        for cnt in cnts:
+            comp_counts.extend(struct.pack(">H", cnt))
+        comp_pixels.extend(packed)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("wb") as fp:
+        # 1. File Header (26 bytes)
+        fp.write(struct.pack(">4sH6sHIIHH", b"8BPS", 1, b"\x00" * 6, 3, h, w, 8, 3))
+        # 2. Color Mode Data
+        fp.write(struct.pack(">I", 0))
+        # 3. Image Resources
+        fp.write(struct.pack(">I", 0))
+        # 4. Layer and Mask Information
+        fp.write(struct.pack(">I", len(layer_and_mask)))
+        fp.write(layer_and_mask)
+        # 5. Image Data (flattened RGB composite)
+        fp.write(struct.pack(">H", 1))  # RLE
+        fp.write(comp_counts)
+        fp.write(comp_pixels)
+
+    return warnings
+
+
+def build_pdf_file(pages: list[tuple[str, Image.Image]], output_path: Path, *, dpi: int = 150) -> None:
+    """Build a multi-page PDF document from rendered page images."""
+    if not pages:
+        raise ValueError("No pages available for PDF export.")
+    rgb_pages: list[Image.Image] = []
+    for _, img in pages:
+        if img.mode == "RGB":
+            rgb_pages.append(img.copy())
+        elif img.mode == "RGBA":
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            bg.paste(img, mask=img.split()[3])
+            rgb_pages.append(bg)
+        else:
+            rgb_pages.append(img.convert("RGB"))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    rgb_pages[0].save(
+        output_path,
+        format="PDF",
+        resolution=float(dpi),
+        save_all=True,
+        append_images=rgb_pages[1:],
+    )
+
+
 def _resolve_cover_bytes(meta: MetadataOptions, fallback_page_img: Image.Image) -> tuple[bytes, str, str, int, int]:
     """Load custom cover from disk/dataUrl or fall back to rendered Page 1."""
     img: Image.Image | None = None
     if meta.coverImagePath:
-        p = Path(meta.coverImagePath)
-        if p.is_file():
+        raw_cover_path = meta.coverImagePath.strip()
+        p = Path(raw_cover_path)
+        if not raw_cover_path.startswith(("\\\\", "//")) and p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
             try:
-                img = Image.open(p).convert("RGB")
+                if p.stat().st_size <= 25 * 1024 * 1024:
+                    with Image.open(p) as raw_im:
+                        img = raw_im.convert("RGB")
             except Exception:
                 img = None
     if img is None and meta.coverDataUrl and meta.coverDataUrl.startswith("data:image/"):
         try:
             _, b64 = meta.coverDataUrl.split(",", 1)
-            img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+            with Image.open(io.BytesIO(base64.b64decode(b64))) as raw_im:
+                img = raw_im.convert("RGB")
         except Exception:
             img = None
     if img is None:
@@ -533,6 +724,19 @@ def build_cbz_archive(
         zf.writestr("ComicInfo.xml", comic_info_xml.encode("utf-8"))
 
 
+def _file_sha256_and_size(path: Path) -> tuple[str, int]:
+    hasher = sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            hasher.update(chunk)
+            size += len(chunk)
+    return hasher.hexdigest(), size
+
+
 def _format_flat_filename(index: int, orig_name: str, opts: FlatImageOptions, meta: MetadataOptions) -> str:
     ext = "png" if opts.target == "typeset_only" else opts.imageFormat
     stem = _safe_slug(Path(orig_name).stem, f"page_{index:03d}")
@@ -612,12 +816,12 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
                 out_file = target_dir / f"{stem}_{stamp}.ora"
             page_warnings = build_ora_file(doc, out_file, payload.krita)
             warnings.extend(page_warnings)
-            raw_bytes = out_file.read_bytes()
+            digest, nbytes = _file_sha256_and_size(out_file)
             written_files.append({
                 "pageId": doc.region_graph.page_id,
                 "path": str(out_file),
-                "bytes": len(raw_bytes),
-                "sha256": sha256(raw_bytes).hexdigest(),
+                "bytes": nbytes,
+                "sha256": digest,
             })
 
         return {
@@ -629,9 +833,41 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
             "warnings": warnings,
         }
 
+    if payload.format == "psd":
+        if len(selected_pages) == 1:
+            target_dir = base_dest
+        else:
+            target_dir = base_dest / f"{series_slug}_{ch_slug}_psd_{stamp}"
+            target_dir.mkdir(parents=True, exist_ok=True)
+
+        for idx, page_entry in enumerate(selected_pages, start=1):
+            doc = _load_doc(page_entry)
+            stem = _safe_slug(Path(doc.source_name).stem, f"page_{idx:03d}")
+            out_file = target_dir / (f"{stem}.psd" if len(selected_pages) == 1 else f"{idx:03d}_{stem}.psd")
+            if out_file.exists() and len(selected_pages) == 1:
+                out_file = target_dir / f"{stem}_{stamp}.psd"
+            page_warnings = build_psd_file(doc, out_file, payload.krita)
+            warnings.extend(page_warnings)
+            digest, nbytes = _file_sha256_and_size(out_file)
+            written_files.append({
+                "pageId": doc.region_graph.page_id,
+                "path": str(out_file),
+                "bytes": nbytes,
+                "sha256": digest,
+            })
+
+        return {
+            "format": "psd",
+            "directory": str(target_dir),
+            "primaryPath": written_files[0]["path"] if written_files else str(target_dir),
+            "files": written_files,
+            "count": len(written_files),
+            "warnings": warnings,
+        }
+
     # Preflight typography check for composite/typeset publisher exports
     needs_typeset_check = (
-        payload.format in {"epub", "cbz"}
+        payload.format in {"pdf", "epub", "cbz"}
         or (payload.format == "flat" and payload.flat.target in {"composite", "typeset_only"})
     )
     rendered_pages: list[tuple[str, Image.Image]] = []
@@ -658,10 +894,26 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
         if out_file.exists():
             out_file = base_dest / f"{series_slug}_{ch_slug}_{stamp}.epub"
         build_epub_archive(rendered_pages, out_file, payload.metadata, image_fmt="jpg", quality=94)
-        raw_bytes = out_file.read_bytes()
-        written_files.append({"path": str(out_file), "bytes": len(raw_bytes), "sha256": sha256(raw_bytes).hexdigest()})
+        digest, nbytes = _file_sha256_and_size(out_file)
+        written_files.append({"path": str(out_file), "bytes": nbytes, "sha256": digest})
         return {
             "format": "epub",
+            "directory": str(base_dest),
+            "primaryPath": str(out_file),
+            "files": written_files,
+            "count": len(rendered_pages),
+            "warnings": warnings,
+        }
+
+    if payload.format == "pdf":
+        out_file = base_dest / f"{series_slug}_{ch_slug}.pdf"
+        if out_file.exists():
+            out_file = base_dest / f"{series_slug}_{ch_slug}_{stamp}.pdf"
+        build_pdf_file(rendered_pages, out_file)
+        digest, nbytes = _file_sha256_and_size(out_file)
+        written_files.append({"path": str(out_file), "bytes": nbytes, "sha256": digest})
+        return {
+            "format": "pdf",
             "directory": str(base_dest),
             "primaryPath": str(out_file),
             "files": written_files,
@@ -680,8 +932,8 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
             image_fmt=payload.flat.imageFormat,
             quality=payload.flat.quality,
         )
-        raw_bytes = out_file.read_bytes()
-        written_files.append({"path": str(out_file), "bytes": len(raw_bytes), "sha256": sha256(raw_bytes).hexdigest()})
+        digest, nbytes = _file_sha256_and_size(out_file)
+        written_files.append({"path": str(out_file), "bytes": nbytes, "sha256": digest})
         return {
             "format": "cbz",
             "directory": str(base_dest),
@@ -699,11 +951,22 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     ext = "png" if payload.flat.target == "typeset_only" else payload.flat.imageFormat
+    seen_names: set[str] = set()
     for idx, (orig_name, img) in enumerate(rendered_pages, start=1):
         fname = _format_flat_filename(idx, orig_name, payload.flat, payload.metadata)
         out_file = out_dir / fname
         if out_file.exists() and len(rendered_pages) == 1:
             out_file = out_dir / f"{Path(fname).stem}_{stamp}.{ext}"
+        elif out_file.name.lower() in seen_names or out_file.exists():
+            stem = Path(fname).stem
+            suffix_num = 2
+            while True:
+                cand = out_dir / f"{stem}_{suffix_num}.{ext}"
+                if cand.name.lower() not in seen_names and not cand.exists():
+                    out_file = cand
+                    break
+                suffix_num += 1
+        seen_names.add(out_file.name.lower())
         data = _encode_pil_bytes(img, ext, payload.flat.quality)
         out_file.write_bytes(data)
         written_files.append({

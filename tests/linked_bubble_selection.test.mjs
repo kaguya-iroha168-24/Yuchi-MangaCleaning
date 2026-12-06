@@ -22,7 +22,7 @@ const workspace=await compile('../src/components/CanvasWorkspace.tsx');await wor
  if(name.endsWith('/TextRegionOverlay'))return overlay;
  if(name.endsWith('/Typography'))return moduleFor({TypographyOverlay:'typography'});
  if(name==='react-konva')return moduleFor(Object.fromEntries(['Stage','Layer','Image','Rect','Line','Group','Circle'].map(key=>[key,'konva.'+key])));
- return moduleFor({Maximize:'Maximize',ZoomIn:'ZoomIn',ZoomOut:'ZoomOut'});
+ return moduleFor({ChevronsLeftRight:'ChevronsLeftRight',Maximize:'Maximize',ZoomIn:'ZoomIn',ZoomOut:'ZoomOut'});
 });await workspace.evaluate();
 function nodes(tree){if(!tree||typeof tree!=='object')return [];return [tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)];}
 const bubble={id:'same-page-bubble',rect:[100,200,160,300],excluded:false,confidence:.8};

@@ -45,6 +45,24 @@ test('repairing an overflowing translation fits within its linked bubble and pre
   } finally { h.session.dispose(); }
 });
 
+test('repeated Auto-Fit stays idempotent on bubble geometry and recovers squished font size ceiling', async () => {
+  const squished = { ...text, size: 11, minimum_size: 11, x: 100, y: 200, width: 160, height: 300 };
+  const h = setup([squished], async fields => ({
+    overflow: false,
+    effectiveSize: Math.min(18, fields.dialogue.size),
+  }));
+  try {
+    const first = await h.session.fitInsideBubble(squished.id);
+    const second = await h.session.fitInsideBubble(squished.id);
+    assert.match(first, /Fitted at 18 px/);
+    assert.match(second, /Fitted at 18 px/);
+    const [saved] = h.document.dialogues;
+    assert.deepEqual([saved.x, saved.y, saved.width, saved.height], [100, 200, 160, 300]);
+    assert.equal(saved.size, 26);
+    assert.equal(saved.auto_fit, true);
+  } finally { h.session.dispose(); }
+});
+
 test('safe fit leaves the previous layout when words still overflow', async () => {
   const h = setup([text], async () => ({ overflow: true }));
   try {
@@ -168,17 +186,26 @@ test('centering uses linked bubble, otherwise page; bounds stay valid and unknow
   }finally{h.session.dispose();}
 });
 
-test('4-row Inspector controls route style, alignment, size slider, auto-fit and color pickers cleanly; disabled state is explicit',async()=>{
+test('HyperFlow Typography Inspector controls route style, alignment, scrubbers, auto-fit and Advanced color pickers cleanly; disabled state is explicit',async()=>{
   const h=setup();try{
     const jsx={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props}),Fragment:'fragment'};
     const react={useEffect(){},useMemo:fn=>fn(),useRef:value=>({current:value}),useState:value=>[typeof value==='function'?value():value,()=>{}],useSyncExternalStore:(_subscribe,get)=>get()};
     const synth=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const key of Object.keys(values))this.setExport(key,values[key]);},{context});
+    const hfControls=new vm.SourceTextModule(ts.transpileModule(await readFile(new URL('../src/components/ui/HyperFlowControls.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText,{context});
+    await hfControls.link(async name=>name==='react'?synth(react):name==='react/jsx-runtime'?synth(jsx):synth(await import(name)));await hfControls.evaluate();
     const component=new vm.SourceTextModule(ts.transpileModule(await readFile(new URL('../src/components/Typography.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText,{context});
-    await component.link(async name=>name==='react'?synth(react):name==='react/jsx-runtime'?synth(jsx):name==='lucide-react'?synth(await import(name)):name.endsWith('/typography')?module:synth({FontBrowser:'fonts',TextRegionOverlay:'overlay'}));await component.evaluate();
-    const render=disabled=>component.namespace.TypographyControls({api:null,session:h.session,selected:h.document.dialogues[0],disabled,onDelete(){},sourceControls:null});
-    const nodes=tree=>!tree||typeof tree!=='object'?[]:[tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)];
-    const button=(label,disabled=false)=>nodes(render(disabled)).find(n=>n.type==='button'&&(n.props['aria-label']===label||n.props.children===label));
-    const input=(label,disabled=false)=>nodes(render(disabled)).find(n=>n.type==='input'&&n.props['aria-label']===label);
+    await component.link(async name=>name==='react'?synth(react):name==='react/jsx-runtime'?synth(jsx):name==='lucide-react'?synth(await import(name)):name.includes('HyperFlowControls')?hfControls:name.endsWith('/typography')?module:synth({FontBrowser:'fonts',TextRegionOverlay:'overlay'}));await component.evaluate();
+    const expand=node=>{
+      if(!node||typeof node!=='object')return [];
+      const expanded=typeof node.type==='function'?node.type(node.props):node;
+      if(!expanded||typeof expanded!=='object')return [];
+      return [node,expanded,...[expanded.props?.children].flat(Infinity).flatMap(expand)];
+    };
+    const render=(disabled=false,selected=h.document.dialogues[0])=>expand(component.namespace.TypographyControls({api:null,session:h.session,selected,disabled,advancedOpen:true,onDelete(){},sourceControls:null}));
+    const button=(label,disabled=false)=>render(disabled).find(n=>n.type==='button'&&(n.props['aria-label']===label||n.props.title===label||n.props.children===label));
+    const scrubber=(label,disabled=false)=>render(disabled).find(n=>n.type===hfControls.namespace.HfScrubber&&n.props.label===label);
+    const toggle=(label,disabled=false)=>render(disabled).find(n=>n.type===hfControls.namespace.HfToggle&&n.props.label===label);
+    const swatch=(label,disabled=false)=>render(disabled).find(n=>n.type===hfControls.namespace.HfColorSwatch&&n.props.label===label);
     assert.equal(button('Bold text',true).props.disabled,true);
     assert.equal(button('Align center').props['aria-pressed'],true);
     button('Align right').props.onClick();await h.session.flush();
@@ -186,32 +213,26 @@ test('4-row Inspector controls route style, alignment, size slider, auto-fit and
     assert.equal(button('Align right').props['aria-pressed'],true);
     button('Italic text').props.onClick();await h.session.flush();
     assert.equal(h.document.dialogues[0].style.italic,true);
-    assert.equal(button('Auto Fit to Bubble').props['aria-pressed'],true);
-    button('Auto Fit to Bubble').props.onClick();await h.session.flush();
+    assert.equal(toggle('Auto-Fit inside bubble').props.checked,true);
+    toggle('Auto-Fit inside bubble').props.onChange(false);await h.session.flush();
     assert.equal(h.document.dialogues[0].auto_fit,false);
-    assert.equal(button('Auto Fit to Bubble').props['aria-pressed'],false);
-    input('Font size slider').props.onChange({target:{value:'30'}});await h.session.flush();
+    assert.equal(toggle('Auto-Fit inside bubble').props.checked,false);
+    scrubber('Size').props.onChange(30);await h.session.flush();
     assert.equal(h.document.dialogues[0].size,30);
-    input('Typography text color').props.onChange({target:{value:'#456789'}});await h.session.flush();
+    swatch('Text color').props.onChange('#456789');await h.session.flush();
     assert.equal(h.document.dialogues[0].color,'#456789');
-    input('Typography stroke color').props.onChange({target:{value:'#abcdef'}});
-    input('Stroke width slider').props.onChange({target:{value:'3.5'}});await h.session.flush();
+    swatch('Stroke color').props.onChange('#abcdef');
+    scrubber('Stroke width').props.onChange(3.5);await h.session.flush();
     assert.equal(h.document.dialogues[0].style.stroke_color,'#abcdef');
     assert.equal(h.document.dialogues[0].style.stroke_width,3.5);
-    assert.equal(button('Auto Width'),undefined,'decluttered UI must not render Auto Width');
-    assert.equal(button('Copy Style'),undefined,'decluttered UI must not render Copy Style');
-    const emptyTree=component.namespace.TypographyControls({api:null,session:h.session,selected:null,disabled:false,onCreate(){assert.fail('must not auto-create dialogue');},onDelete(){assert.fail('must not delete');},sourceControls:null});
-    const emptyNodes=nodes(emptyTree);
-    const fieldsBox=emptyNodes.find(n=>typeof n.props?.className==='string'&&n.props.className.includes('typography-fields'));
-    assert.ok(fieldsBox,'Typography controls container must remain visible when no Dialogue is selected');
-    assert.match(fieldsBox.props.className,/\bis-disabled\b/);
-    assert.equal(fieldsBox.props['aria-disabled'],true);
-    const emptyButtons=emptyNodes.filter(n=>n.type==='button');
-    assert.equal(emptyButtons.length,6,'decluttered Typography studio renders exactly 6 control buttons');
-    for(const btn of emptyButtons)assert.equal(btn.props.disabled,true,`button ${btn.props['aria-label']||btn.props.children} must be disabled when no Dialogue is selected`);
-    for(const inp of emptyNodes.filter(n=>n.type==='input'))assert.equal(inp.props.disabled,true,`input ${inp.props['aria-label']} must be disabled`);
+    assert.equal(button('Auto Width'),undefined,'HyperFlow UI must not render Auto Width');
+    assert.equal(button('Copy Style'),undefined,'HyperFlow UI must not render Copy Style');
+    const emptyNodes=render(false,null);
+    const emptySize=emptyNodes.find(n=>n.type===hfControls.namespace.HfScrubber&&n.props.label==='Size');
+    assert.ok(emptySize,'Typography controls must remain visible when no Dialogue is selected');
+    assert.equal(emptySize.props.disabled,true);
     const commitsBefore=h.commits.length;
-    emptyButtons.find(n=>n.props['aria-label']==='Align right').props.onClick();
+    emptyNodes.find(n=>n.type==='button'&&n.props.title==='Align right').props.onClick();
     await h.session.flush();
     assert.equal(h.commits.length,commitsBefore,'disabled controls with no selected Dialogue must not commit or mutate');
   }finally{h.session.dispose();}

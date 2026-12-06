@@ -15,7 +15,7 @@ def typography_style(style):
         raise ValueError('Unknown typography style properties.')
     for key, value in style.items():
         if key in numbers:
-            valid = _number(value, *numbers[key][:2]) and (key != 'stroke_width' or type(value) is int)
+            valid = _number(value, *numbers[key][:2])
         elif key == 'stroke_color':
             valid = isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', value)
         else:

@@ -122,4 +122,15 @@ class ScanWorkflow(unittest.TestCase):
             self.post('/v1/scan-detect',{'provider':'opencv','device':'cpu'});self.wait()
         self.assertEqual(len(main.store.document.bubbles),1)
 
+    def test_cpu_ocr_keeps_gpu_detector_worker_warm_during_scan(self):
+        mask=np.full((30,30),255,np.uint8)
+        bubble=Bubble((10,10,30,30),mask.copy(),mask.copy(),segmentation=mask.copy())
+        with patch.object(main,'detect_with_fallback',return_value=SimpleNamespace(bubbles=[bubble],metadata={})), \
+             patch.object(main,'ocr_config',return_value={'provider':'auto','device':'cpu','timeout_seconds':30}), \
+             patch.object(main,'recognize',return_value=dict(text='HELLO',provider='controlled',model_id='fixture')), \
+             patch.object(main,'close_detector') as close_det:
+            res=self.post('/v1/scan-detect',{'provider':'opencv','device':'cpu'})
+            self.assertEqual(res.status_code,200,res.text);self.wait()
+            close_det.assert_not_called()
+
 if __name__=='__main__':unittest.main()

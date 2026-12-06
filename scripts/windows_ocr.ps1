@@ -25,6 +25,12 @@ function Invoke-OcrRequest([string]$Path) {
   if($null -eq $script:engine){
    $language=[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]::new('en-US')
    $script:engine=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]::TryCreateFromLanguage($language)
+   if($null -eq $script:engine){
+    $enLang=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]::AvailableRecognizerLanguages | Where-Object { $_.LanguageTag -like 'en*' } | Select-Object -First 1
+    if($null -ne $enLang){
+     $script:engine=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]::TryCreateFromLanguage($enLang)
+    }
+   }
    if($null -eq $script:engine){throw 'English Windows OCR language is unavailable. No installation was attempted.'}
   }
   $started=$watch.Elapsed.TotalSeconds
@@ -38,12 +44,18 @@ function Invoke-OcrRequest([string]$Path) {
  } catch {$payload=@{ok=$false;error=$_.Exception.Message}}
  finally {if($bitmap){$bitmap.Dispose()};if($stream){$stream.Dispose()}}
  [System.IO.File]::WriteAllText($request.output + '.tmp',($payload | ConvertTo-Json -Depth 8),[System.Text.UTF8Encoding]::new($false))
+ if([System.IO.File]::Exists($request.output)){[System.IO.File]::Delete($request.output)}
  [System.IO.File]::Move($request.output + '.tmp', $request.output)
 }
 
 if($Serve){
  while($null -ne ($path=[Console]::ReadLine())){
-  Invoke-OcrRequest $path
+  if([string]::IsNullOrWhiteSpace($path)){continue}
+  try {
+   Invoke-OcrRequest $path.Trim()
+  } catch {
+   [Console]::Error.WriteLine("OCR request dispatch error: $($_.Exception.Message)")
+  }
  }
 } elseif($RequestPath){
  Invoke-OcrRequest $RequestPath

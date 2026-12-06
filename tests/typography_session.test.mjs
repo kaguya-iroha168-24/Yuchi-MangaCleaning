@@ -123,3 +123,29 @@ test('rapid card clicks read latest draft and preserve unrelated typography thro
   await session.resizeFont(text.id,'bubble',1); assert.equal(states.length,count);
   session.dispose();
 });
+
+test('failing 422 on one dialogue does not poison committing other valid dialogues', async () => {
+  const b = { ...text, id: 'text2', text: 'Second' };
+  const doc = { pageId: 'page1', dialogues: [text, b] };
+  const committed = [];
+  const api = {
+    post: async (path, values) => {
+      if (path.includes('preview')) return layer('preview');
+      if (path.endsWith('/text1')) throw Error('Invalid property on text1');
+      committed.push(path);
+      return { document: { pageId: 'page1', dialogues: [text, { id: 'text2', ...values }] } };
+    },
+  };
+  const errors = [];
+  const session = new TypographySession();
+  session.configure(api, doc, { state: () => {}, dirty: () => {}, error: e => errors.push(String(e)) });
+  session.edit('text1', { text: 'Bad edit' });
+  session.edit('text2', { text: 'Good edit' });
+  await assert.rejects(session.flush(), /Invalid property on text1/);
+  assert.deepEqual(committed, ['/v1/dialogues/text2']);
+  assert.equal(session.getSnapshot().drafts.text2, undefined);
+  assert.ok(session.getSnapshot().drafts.text1);
+  assert.match(session.getSnapshot().errors.text1, /Invalid property on text1/);
+  assert.equal(errors.length, 1);
+  session.dispose();
+});
