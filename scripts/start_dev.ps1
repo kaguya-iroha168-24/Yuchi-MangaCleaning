@@ -47,7 +47,7 @@ $env:TMP = $temp
 $env:YUCHI_DEV_PORT = [string]$port
 $env:PATH = (Join-Path $env:CARGO_HOME 'bin') + ';' + $env:PATH
 
-Write-Output "Yuchi Tauri frontend: http://127.0.0.1:$port"
+Write-Output "YuchiVers Tauri frontend: http://127.0.0.1:$port"
 if ($DryRun) { exit 0 }
 & npm.cmd run tauri dev -- --config $configPath
 exit $LASTEXITCODE

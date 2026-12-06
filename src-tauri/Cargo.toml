@@ -1,8 +1,8 @@
 [package]
 name = "yuchi-labs-tauri"
 version = "0.1.0"
-description = "Yuchi Labs MangaClean Atelier desktop shell"
-authors = ["Yuchi Labs"]
+description = "YuchiVers desktop shell"
+authors = ["Bagas"]
 edition = "2021"
 
 [features]

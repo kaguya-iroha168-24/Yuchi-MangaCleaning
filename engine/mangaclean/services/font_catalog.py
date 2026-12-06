@@ -6,7 +6,7 @@ from fontTools.ttLib import TTFont, TTCollection, TTLibError
 
 SYSTEM = Path(os.environ.get('WINDIR', r'C:\Windows'))/'Fonts'
 USER = Path(os.environ.get('LOCALAPPDATA', ''))/'Microsoft/Windows/Fonts'
-APP = Path(__file__).resolve().parents[2]/'resources/fonts'
+APP = Path(__file__).resolve().parents[3]/'resources/fonts'
 REQUESTED = {
     'Komika Text Tight': ('KOMTXTT.ttf', 'MIMPIKU MALAM ITU', 'Local file; verify usage rights; no bundled fonts'),
     'Komika Text Kaps': ('KOMTXTK.ttf', 'SEPULUH MENIT KEMUDIAN', 'Installed font; no bundled files'),

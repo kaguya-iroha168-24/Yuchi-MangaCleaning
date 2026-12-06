@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from typing import Any, Dict, List
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = Path(__file__).resolve().parents[2]
 
 
 def get_device_info() -> Dict[str, str]:
@@ -191,8 +191,10 @@ def get_engine_statuses(root: Path | None = None) -> Dict[str, str]:
     
     # 1. Shima V1 YOLO Checkpoint (check workspace-relative & config before legacy fallbacks)
     shima_ready = False
-    shima_paths = [base / "models/shima_v1/best.pt"]
-    det_cfg = base / "configs/detection.json"
+    shima_paths = [base / "resources/models/shima_v1/best.pt", base / "models/shima_v1/best.pt"]
+    det_cfg = base / "resources/configs/detection.json"
+    if not det_cfg.is_file():
+        det_cfg = base / "configs/detection.json"
     if det_cfg.is_file():
         try:
             import json as _json
@@ -212,7 +214,7 @@ def get_engine_statuses(root: Path | None = None) -> Dict[str, str]:
             break
 
     # 2. Ogkalu ONNX Model
-    ogkalu_ready = (base / "models/ogkalu/detector-v4-s_int8.onnx").is_file()
+    ogkalu_ready = (base / "resources/models/ogkalu/detector-v4-s_int8.onnx").is_file() or (base / "models/ogkalu/detector-v4-s_int8.onnx").is_file()
 
     # 3. Inpainter Engine (OpenCV Navier-Stokes & Telea)
     inpainter_ready = True

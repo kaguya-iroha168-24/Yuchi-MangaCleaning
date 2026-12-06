@@ -2,6 +2,7 @@
 .venv/
 .venv-standalone/
 .venv-isolated/
+.venv*/
 node_modules/
 dist/
 src-tauri/target/
@@ -12,7 +13,13 @@ __pycache__/
 artifacts/
 outputs/
 *.tsbuildinfo
+tsconfig.tsbuildinfo
 releases/
 MangaClean.lnk
+YuchiVers.lnk
+*.lnk
 models/
+resources/models/
 replica-skill-main/
+.agents/
+skills-lock.json

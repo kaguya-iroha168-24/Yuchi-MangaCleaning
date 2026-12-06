@@ -40,11 +40,11 @@ class KritaOptions(BaseModel):
 
 
 class MetadataOptions(BaseModel):
-    seriesTitle: str = "MangaClean Project"
+    seriesTitle: str = "YuchiVers Project"
     chapterTitle: str = "Chapter 1"
     chapterNumber: str = "1"
     author: str = ""
-    publisher: str = "Yuchi Labs — MangaClean Atelier"
+    publisher: str = "YuchiVers"
     language: str = "id"
     readingDirection: Literal["rtl", "ltr"] = "rtl"
     includeCover: bool = True
@@ -259,7 +259,7 @@ def build_ora_file(doc, output_path: Path, opts: KritaOptions) -> list[str]:
             "yres": "72",
         },
     )
-    root_stack = ET.SubElement(root_el, "stack", attrib={"name": "MangaClean Layers"})
+    root_stack = ET.SubElement(root_el, "stack", attrib={"name": "YuchiVers Layers"})
 
     def add_layer(parent: ET.Element, name: str, src: str, visible: bool = True, locked: bool = False):
         attrib = {
@@ -546,7 +546,7 @@ def build_epub_archive(
     epub_mime = "image/png" if epub_ext == "png" else "image/jpeg"
     book_uuid = f"urn:uuid:{uuid4()}"
     modified_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    title = f"{meta.seriesTitle} — {meta.chapterTitle}".strip(" —") or "MangaClean Export"
+    title = f"{meta.seriesTitle} — {meta.chapterTitle}".strip(" —") or "YuchiVers Export"
 
     manifest_items: list[str] = [
         '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
@@ -679,7 +679,7 @@ def build_cbz_archive(
     manga_tag = "YesAndRightToLeft" if meta.readingDirection == "rtl" else "Yes"
 
     root_el = ET.Element("ComicInfo")
-    ET.SubElement(root_el, "Series").text = meta.seriesTitle or "MangaClean"
+    ET.SubElement(root_el, "Series").text = meta.seriesTitle or "YuchiVers"
     ET.SubElement(root_el, "Title").text = meta.chapterTitle or ""
     ET.SubElement(root_el, "Number").text = meta.chapterNumber or ""
     if meta.author.strip():
@@ -795,7 +795,7 @@ def execute_studio_export(store, root_dir: Path, payload: StudioExportRequest) -
     )
     base_dest.mkdir(parents=True, exist_ok=True)
 
-    series_slug = _safe_slug(payload.metadata.seriesTitle, "MangaClean")
+    series_slug = _safe_slug(payload.metadata.seriesTitle, "YuchiVers")
     ch_slug = _safe_slug(f"ch{payload.metadata.chapterNumber}", "ch1")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     warnings: list[str] = []

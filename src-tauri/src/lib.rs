@@ -126,7 +126,7 @@ fn workspace() -> Result<PathBuf, String> {
     #[cfg(not(debug_assertions))]
     let root = std::env::current_exe().map_err(|error| error.to_string())?
         .parent().ok_or("Application directory unavailable")?.join("runtime/app");
-    if !root.join("backend/main.py").is_file() {
+    if !root.join("engine/backend/main.py").is_file() {
         return Err("Application backend is missing. Keep the runtime folder beside the executable.".into());
     }
     Ok(root)
@@ -241,7 +241,7 @@ fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<
         .env("TEMP", &temp)
         .env("TMP", &temp)
         .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH")
+        .env("PYTHONPATH", root.join("engine"))
         .stdout(Stdio::null())
         .stderr(stderr_log);
     if let Some(orig) = origin {
@@ -853,7 +853,7 @@ fn record_and_notify_startup_guard(
         }
         let mut text_w: Vec<u16> = message.encode_utf16().collect();
         text_w.push(0);
-        let mut title_w: Vec<u16> = "Yuchi Labs — MangaClean Atelier".encode_utf16().collect();
+        let mut title_w: Vec<u16> = "YuchiVers".encode_utf16().collect();
         title_w.push(0);
         unsafe {
             // MB_OK (0) | MB_ICONINFORMATION (0x40) | MB_SETFOREGROUND (0x10000)
@@ -907,12 +907,12 @@ pub fn run() {
                 let (existing_pid, focused) = find_and_focus_same_exe_window();
                 let msg = if focused {
                     format!(
-                        "MangaClean Atelier sudah berjalan (PID {}). Jendela yang terbuka telah difokuskan; instance baru keluar dengan aman agar perubahan yang belum disimpan tetap terlindungi.",
+                        "YuchiVers sudah berjalan (PID {}). Jendela yang terbuka telah difokuskan; instance baru keluar dengan aman agar perubahan yang belum disimpan tetap terlindungi.",
                         existing_pid.unwrap_or(0)
                     )
                 } else {
                     format!(
-                        "MangaClean Atelier sudah berjalan atau sedang memuat dari folder ini (PID {}). Instance baru keluar dengan aman tanpa menghentikan proses yang ada.",
+                        "YuchiVers sudah berjalan atau sedang memuat dari folder ini (PID {}). Instance baru keluar dengan aman tanpa menghentikan proses yang ada.",
                         existing_pid.unwrap_or(0)
                     )
                 };

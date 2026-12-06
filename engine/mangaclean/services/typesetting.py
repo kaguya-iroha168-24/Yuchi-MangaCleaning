@@ -17,7 +17,7 @@ import importlib.util
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 _lock = RLock()
 _session = None
 _cache = OrderedDict()
@@ -25,7 +25,7 @@ _cache_bytes = 0
 
 
 def renderer_stamp():
-    return tuple((ROOT/path).stat().st_mtime_ns for path in ('mangaclean/services/typesetting_render.py', 'mangaclean/services/font_catalog.py', 'scripts/typesetting_worker.py'))
+    return tuple((ROOT/path).stat().st_mtime_ns for path in ('engine/mangaclean/services/typesetting_render.py', 'engine/mangaclean/services/font_catalog.py', 'scripts/typesetting_worker.py'))
 
 
 class TypesettingUnavailable(RuntimeError):
@@ -39,7 +39,9 @@ class Session:
         if importlib.util.find_spec('PIL') is not None and importlib.util.find_spec('fontTools') is not None:
             python = Path(sys.executable)
         if python is None or not python.is_file():
-            ocr_cfg = ROOT/'configs/ocr.json'
+            ocr_cfg = ROOT/'resources/configs/ocr.json'
+            if not ocr_cfg.is_file():
+                ocr_cfg = ROOT/'configs/ocr.json'
             if ocr_cfg.is_file():
                 config = json.loads(ocr_cfg.read_text(encoding='utf-8'))
                 cand = Path(config.get('python', ''))

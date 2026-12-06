@@ -62,7 +62,7 @@ from mangaclean.services.typesetting import available_fonts, render_dialogue, co
 from mangaclean.services.text_regions import bubble_shape_radius, compute_region_corner_radius
 from mangaclean.services.export_preflight import dialogue_export_issues, write_verified_image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".cache"
 CACHE.mkdir(exist_ok=True)
 TOKEN = os.environ.get("YUCHI_TAURI_TOKEN") or secrets.token_urlsafe(32)

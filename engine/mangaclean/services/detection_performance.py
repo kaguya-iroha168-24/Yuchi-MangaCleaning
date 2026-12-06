@@ -7,7 +7,7 @@ MODES=('auto','cpu','gpu')
 
 
 def settings_path():
-    root=Path(os.environ.get('YUCHI_LABS_SETTINGS_DIR',str(Path(__file__).resolve().parents[2]/'.cache/settings')))
+    root=Path(os.environ.get('YUCHI_LABS_SETTINGS_DIR',str(Path(__file__).resolve().parents[3]/'.cache/settings')))
     machine=sha256(platform.node().casefold().encode()).hexdigest()[:16]
     return root/f'detection-device-{machine}.json'
 

@@ -256,7 +256,7 @@ test('Yuchi Settings v2 renders 560x640 single-column layout, jump bar, 5 sectio
   assert.match(html, /aria-expanded="false"[^>]*aria-controls="set-engine-models-list"/);
   assert.match(html, /Kelola model/);
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Lanjutan/);
-  assert.match(html, /Auto-Fit default, Pintasan keyboard, Tentang Yuchi/);
+  assert.match(html, /Auto-Fit default, Pintasan keyboard, Tentang YuchiVers/);
   // Standalone Font komik section: dropdown, 20px bilingual preview, presets 1..5 + caption, Tambah font + mono count
   assert.match(html, /id="yuchi-default-font-trigger"/);
   assert.match(html, /hf-set-font-preview/);

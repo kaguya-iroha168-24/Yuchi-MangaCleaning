@@ -34,23 +34,23 @@ _GEMINI_IMAGE_MODELS = (
 
 
 def _find_lama_onnx_path() -> Path | None:
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[3]
     env_path = os.environ.get('YUCHI_LAMA_MODEL', '').strip()
     candidates: list[Path] = []
     if env_path:
         candidates.append(Path(env_path))
-    candidates.extend([
-        root / 'models' / 'lama' / 'lama_manga.onnx',
-        root / 'models' / 'lama' / 'lama_fp32.onnx',
-        root / 'models' / 'lama' / 'anime-lama.onnx',
-        root / 'models' / 'lama.onnx',
-    ])
-    models_dir = root / 'models'
-    if models_dir.is_dir():
-        candidates.extend(models_dir.glob('*lama*.onnx'))
-        lama_dir = models_dir / 'lama'
-        if lama_dir.is_dir():
-            candidates.extend(lama_dir.glob('*lama*.onnx'))
+    for models_root in (root / 'resources' / 'models', root / 'models'):
+        candidates.extend([
+            models_root / 'lama' / 'lama_manga.onnx',
+            models_root / 'lama' / 'lama_fp32.onnx',
+            models_root / 'lama' / 'anime-lama.onnx',
+            models_root / 'lama.onnx',
+        ])
+        if models_root.is_dir():
+            candidates.extend(models_root.glob('*lama*.onnx'))
+            lama_dir = models_root / 'lama'
+            if lama_dir.is_dir():
+                candidates.extend(lama_dir.glob('*lama*.onnx'))
     for cand in candidates:
         if cand.is_file():
             return cand

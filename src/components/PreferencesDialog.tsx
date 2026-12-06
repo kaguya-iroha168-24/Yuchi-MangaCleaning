@@ -2633,7 +2633,7 @@ export function PreferencesDialog(props: {
                       Lanjutan
                     </span>
                     <span className="hf-set-adv-hint">
-                      Auto-Fit default, Pintasan keyboard, Tentang Yuchi
+                      Auto-Fit default, Pintasan keyboard, Tentang YuchiVers
                     </span>
                   </span>
                 </span>
@@ -2706,10 +2706,10 @@ export function PreferencesDialog(props: {
                     </button>
                   </div>
 
-                  {/* 3. Tentang Yuchi */}
+                  {/* 3. Tentang YuchiVers */}
                   <div className="hf-set-adv-row hf-set-adv-about">
-                    <span className="hf-set-row-label">Tentang Yuchi</span>
-                    <span className="hf-set-about-meta">v2.0.0 · Local-first Tauri + ONNX · MIT</span>
+                    <span className="hf-set-row-label">Tentang YuchiVers</span>
+                    <span className="hf-set-about-meta">v2.0.0 · by Bagas · Local-first Tauri + ONNX</span>
                   </div>
                 </div>
               </div>

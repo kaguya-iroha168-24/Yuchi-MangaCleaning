@@ -100,7 +100,7 @@ function HomeTopBar({
     <header className="hf-home-topbar">
       <div className="hf-home-topbar-left">
         <MangaCleanLogo size={22} />
-        <strong className="hf-home-brand-name">Yuchi</strong>
+        <strong className="hf-home-brand-name">YuchiVers</strong>
       </div>
 
       <div className="hf-home-topbar-center">

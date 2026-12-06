@@ -121,7 +121,7 @@ def register(namespace):
                         itemCurrent=0,
                         itemTotal=0,
                         itemUnit='region' if text_only else 'bubble',
-                        engineLabel='Ogkalu Text' if text_only else ('YOLO · Chisa' if payload.provider == m.SHIMA else 'OpenCV'),
+                        engineLabel='Ogkalu Text' if text_only else ('YOLO Shima' if payload.provider == m.SHIMA else 'OpenCV'),
                         currentPageId=page_id,
                         editingAllowed=False,
                         message=f'{action_label}…',
@@ -442,7 +442,7 @@ def register(namespace):
                 try:
                     action_label = f'Detecting bubbles ({page_number+1}/{len(ids)})'
                     detect_cap = 1.0 if payload.detect_only else (0.45 if (payload.skip_ocr or not payload.automatic_clean) else 0.35)
-                    engine_detect_label = 'YOLO · Chisa' if payload.provider == m.SHIMA else 'OpenCV'
+                    engine_detect_label = 'YOLO Shima' if payload.provider == m.SHIMA else 'OpenCV'
                     if needs_detection:
                         with store.lock:
                             if store.job and store.job['id'] == job:
@@ -673,7 +673,7 @@ def register(namespace):
                 itemCurrent=0,
                 itemTotal=0,
                 itemUnit='region' if text_only else 'bubble',
-                engineLabel='Ogkalu Text' if text_only else ('YOLO · Chisa' if payload.provider == m.SHIMA else 'OpenCV'),
+                engineLabel='Ogkalu Text' if text_only else ('YOLO Shima' if payload.provider == m.SHIMA else 'OpenCV'),
                 startedAt=int(time.time() * 1000),
                 editingAllowed=False,
                 progress=0,

@@ -13,7 +13,7 @@ import numpy as np
 
 from mangaclean.services.ppocr_v4_en import close_ppocr_v4_en, recognize_ppocr_v4_en
 
-ROOT=Path(__file__).resolve().parents[2]
+ROOT=Path(__file__).resolve().parents[3]
 RUNTIME_IDLE_SECONDS=300
 _runtime_lock=RLock()
 _runtimes={}
@@ -48,7 +48,10 @@ def _resolve_portable_path(raw: str, env_var: str, relative_fallbacks: tuple[Pat
 
 
 def ocr_config():
-    cfg = json.loads((ROOT/'configs/ocr.json').read_text(encoding='utf-8'))
+    cfg_path = ROOT / 'resources/configs/ocr.json'
+    if not cfg_path.is_file():
+        cfg_path = ROOT / 'configs/ocr.json'
+    cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
     cfg['python'] = _resolve_portable_path(
         cfg.get('python', ''),
         'YUCHI_OCR_PYTHON',
@@ -57,12 +60,12 @@ def ocr_config():
     cfg['model_directory'] = _resolve_portable_path(
         cfg.get('model_directory', ''),
         'YUCHI_OCR_MODEL_DIR',
-        (ROOT / 'models/manga-ocr-base', ROOT / 'models/MangaOCR/manga-ocr-base'),
+        (ROOT / 'resources/models/manga-ocr-base', ROOT / 'resources/models/MangaOCR/manga-ocr-base', ROOT / 'models/manga-ocr-base'),
     )
     cfg['ppocr_model_directory'] = _resolve_portable_path(
         cfg.get('ppocr_model_directory', ''),
         'YUCHI_PPOCR_MODEL_DIR',
-        (ROOT / 'models/ppocr_v4_en',),
+        (ROOT / 'resources/models/ppocr_v4_en', ROOT / 'models/ppocr_v4_en'),
     )
     return cfg
 
@@ -346,7 +349,7 @@ class PPOCRv4EnglishProvider:
     def recognize(self, crop, config, cancel, on_progress=None):
         if cancel.is_set():
             raise OCRCancelled('OCR cancelled before PP-OCRv4 English recognition.')
-        model_dir = Path(config.get('ppocr_model_directory') or (ROOT / 'models/ppocr_v4_en'))
+        model_dir = Path(config.get('ppocr_model_directory') or (ROOT / 'resources/models/ppocr_v4_en'))
         if not (model_dir / 'ch_PP-OCRv4_det_infer.onnx').is_file() or not (model_dir / 'en_PP-OCRv4_rec_infer.onnx').is_file():
             raise OCRUnavailable('PP-OCRv4 English ONNX models are not installed.')
         if on_progress:

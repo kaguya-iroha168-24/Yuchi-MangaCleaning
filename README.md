@@ -1,109 +1,118 @@
-# Yuchi Labs — MangaClean Atelier (Tauri migration)
+# YuchiVers
 
-This is an isolated desktop migration workspace. The old PySide6 checkout is read only.
-Development is currently supported; no redistributable installer or bundled Python
-sidecar has been verified yet.
+**Local-first Desktop Studio for Manga Cleaning, Digital Image Processing, and Scanlation**  
+Created by **Bagas**
 
-## Run on this machine
+YuchiVers adalah aplikasi desktop Windows berbasis **Tauri 2 + React 19 + TypeScript + FastAPI (Python) + ONNX Runtime** yang dirancang untuk membersihkan, mengekstrak, menerjemahkan, dan menata ulang teks pada halaman manga secara cepat, presisi, dan mengutamakan pemrosesan lokal (*local-first*).
 
-1. Use the existing local dependencies in this folder. If missing, install Node modules
-   with `npm install` and Python packages with `.venv-standalone\Scripts\python.exe -m pip install -r requirements.txt`.
-   Keep `npm_config_cache`, `PIP_CACHE_DIR`, `TEMP`, and `TMP` pointed into `.cache`.
-2. Run `Start-Yuchi-Tauri.cmd`. It sets `CARGO_HOME`, `RUSTUP_HOME`,
-   `CARGO_TARGET_DIR`, npm cache, and temporary paths to this E: workspace for its
-   process only. It opens the Tauri development desktop window.
-3. Open PNG/JPEG or an existing `.mangaclean` project. Scan a fresh page with
-   Shima V1 or OpenCV fallback, review a candidate, inspect its mask, and confirm
-   cleaning. Detected and manual bubble candidates can be previewed and cleaned directly without a mandatory Accept/Review step (use Exclude to skip a candidate); Ctrl-click supports multi-bubble preview/clean batches. In **Text only** mode (`Settings → Editing → Detection mode: Text only`), Scan runs the local Ogkalu ONNX detector to place text boxes on the Original canvas without modifying pixels; to run **Preview Mask** or **Clean** on a selected text box, set **Settings → Editing → Text treatment** to **Clean**, set **Layers → Artwork in Editing and export** to **Cleaned / Working**, enable the **Layers → Cleaned / Working** checkbox, and keep **Layers → Lock working artwork** unchecked (mask brush edits in Text only mode support erase-only refinement).
-   Add/erase brush edits in Bubble mode stay inside the safe mask interior, and
-   Undo/Redo restore pixels, candidates, and source-text metadata.
-   Save Project writes a new editable copy to `outputs\projects` and
-   verifies a reload before showing Saved. Export PNG writes the full-resolution
-   working image to `outputs\exports` and verifies its pixels. Settings also offers
-   JPEG export (quality 95; lossy). The result path
-   appears in the workspace. Every save uses a unique name; input projects are
-   never overwritten. Open the resulting `.mangaclean` to reload it.
+---
 
-The desktop shell launches an authenticated FastAPI process on a dynamic loopback
-port. The launcher also chooses a dynamic frontend port and passes its exact
-origin to the backend. Use the launcher for desktop development. Closing the shell requests graceful shutdown and falls back to stopping its
-owned process tree if necessary. It does not launch or change the PySide6 app.
+## Fitur Utama
 
-## Scope and safety
+### 1. Pengolahan Citra Digital (100% Lokal / Offline)
+- **Deteksi Balon & Teks Otomatis:**
+  - **Shima V1 (YOLO)** untuk deteksi balon percakapan (*speech bubble*) dan teks bebas/narasi.
+  - **Ogkalu ONNX (`detector-v4-s_int8`)** untuk mode *Text only* dan isolasi huruf di dalam balon.
+  - **OpenCV fallback** apabila akselerasi GPU tidak tersedia.
+- **Masking & Inpainting Presisi:**
+  - **LaMa ONNX** lokal untuk rekonstruksi arsiran (*screentone*) dan efek suara (SFX).
+  - **OpenCV (Telea / Navier-Stokes)** dan *White Fill* untuk balon bersih.
+  - Alat koreksi interaktif: **Spot Brush**, **Bubble Touch-up (`W`)**, **Kotak Manual (`L`)**, **Mask Eraser (`E`)**, mode inspeksi **Raw / Mask / Clean / Final**, serta **Undo/Redo** penuh.
 
-- `mangaclean/core`, selected Qt-free services, inference scripts, and configs are
-  local copies. Source algorithms remain unchanged. See `THIRD_PARTY_SOURCE.md`.
-- Source images remain separate from working pixels. Cleaning uses native-resolution
-  masks and the copied `restore_text`/`execute` pipeline. Export never uses a canvas
-  screenshot.
-- Rescan behavior depends on the active detection mode: in **Bubble** mode, Scan (`/v1/process`) reuses existing non-manual bubble candidates on populated pages (and skips bubbles already cleaned with the same mask/method), whereas the legacy `/v1/detect` endpoint still blocks a second scan when candidates, masks, or source text exist. In **Text only** mode (`/v1/detect-text`), rescanning updates unedited automatic Ogkalu text boxes while preserving manual regions, edited source text, OCR proposals, and regions linked to dialogues.
-- Project compatibility (`.mangaclean` v1–v4): pages using only baseline composition save as format v3, whereas pages using extended v4 properties (`Overlay` text treatment, artwork source/lock changes, image adjustments, layer ordering/locks, or non-default typography styles such as `manga_lettering` created by Gemini translation) save as format v4 and cannot be opened by older releases that only read v1–v3.
-- This development build references existing Shima and OCR Python runtimes and
-  checkpoints read only. Their cache and temporary paths are redirected to this
-  workspace. Redistribution needs a separate bundled sidecar, license review, and
-  integration testing.
-- Saved means the local project copy was written, reopened, and verified. Export
-  does not mark unsaved project changes as saved. A loaded file shows Unmodified
-  until this application creates a verified save. WebView storage is in `.cache\webview`.
+### 2. OCR, Terjemahan & Manual Bridge
+- **OCR Lokal:** **Manga OCR** (Jepang), **PP-OCRv4 English** (`det + rec` via ONNX Runtime dengan pra-pemrosesan balon gelap & pembersihan tepi), serta **Windows OCR** sebagai fallback.
+- **Terjemahan API:** Mendukung **Gemini**, **OpenAI**, dan **DeepSeek** dengan preset gaya bahasa, editor prompt kustom, dan penguji kalimat langsung.
+- **Manual Bridge (`.txt`):** Jalur alternatif *copy-paste* berbasis ID stabil (`[P01-B01]`) untuk halaman aktif atau seluruh chapter saat kuota API habis, lengkap dengan *import* balik dan *Undo* satu klik.
 
-## Checks
+### 3. Tipografi, Manajemen Chapter & Ekspor
+- **Live Typesetting:** Auto-Fit teks di dalam balon, 5 slot preset tipografi, dukungan unggah font `.ttf`/`.otf`, dan pratinjau langsung di kanvas.
+- **Alur Kerja Multi-Halaman:** Buka berkas tunggal, folder chapter, arsip **`.cbz` / `.pdf`**, atau proyek **`.mangaclean`**.
+- **Ekspor Resolusi Asli:** Flat **`.png` / `.jpg`**, paket **`.cbz` / `.pdf` / `.zip`**, serta file berlapis untuk editor eksternal (**Krita `.ora`** & **Layered `.psd`**).
 
-Shima parity on `page_009.png` and two exact copies has passed on CPU and CUDA.
-The real PySide6 interpreter has OpenCV 4.14.0; this app has OpenCV 5.0.0.
-Using those interpreters, 11 masks and 33 cleaning results per device matched
-exactly. Detection settings and checkpoint hashes matched. See the diagnostic
-`SHIMA_PARITY_REPORT.md` for scope, reproducible scripts, and retained evidence.
+---
 
-Auto selects CPU when CUDA is unavailable. Known CUDA/memory failures retry on CPU
-with identical inference settings and report the effective device. Offline Manga OCR
-uses the existing model/runtime read only, stages a proposal, and requires explicit
-review before replacing manual transcription. CPU/GPU Japanese synthetic-text tests
-passed; broader manga OCR accuracy is not established. Model load can take several
-minutes; progress stages are visible and the request timeout is 300 seconds.
+## Arsitektur & Struktur Folder
 
-From this folder:
-
-```powershell
-npm run build
-.\.venv-standalone\Scripts\python.exe -B -c "import runpy,tempfile,pathlib;d=runpy.run_path('tests/test_api_workflow.py');d['test_auth_and_native_clean_roundtrip'](pathlib.Path(tempfile.mkdtemp(dir='.cache')));d['test_upload_requires_explicit_discard']();d['test_websocket_session_and_origin']()"
-.\.venv-standalone\Scripts\python.exe -B -c "import runpy;runpy.run_path('tests/check_lifecycle.py',run_name='__main__')"
-.\.venv-standalone\Scripts\python.exe -B -c "import runpy;runpy.run_path('tests/check_legacy.py',run_name='__main__')"
+```text
+Yuchi Labs Tauri/
+├─ src/                     # Frontend React 19 + TypeScript + Vite 7 (Home v3, Settings, Canvas, Inspector)
+├─ src-tauri/               # Desktop shell Rust (Tauri 2: window lifecycle, IPC, backend launcher)
+├─ engine/                  # Mesin backend Python (ditambahkan ke PYTHONPATH)
+│  ├─ backend/              # Server FastAPI + Uvicorn (routes, workflow, telemetry, translation, export)
+│  └─ mangaclean/           # Modul inti PCD (core inpainting/masking & services deteksi/OCR/typesetting)
+├─ resources/               # Aset & bobot model lokal
+│  ├─ models/               # Model ONNX lokal (lama, ogkalu, ppocr_v4_en) — tidak di-commit ke Git
+│  ├─ configs/              # Konfigurasi lokal (ocr.json, detection.json)
+│  └─ assets/               # Ikon & aset pendukung proyek
+├─ scripts/                 # Worker inferensi terisolasi & skrip build/staging rilis Windows
+├─ tests/                   # 129 unit test frontend (Node) + unit test backend (Python unittest)
+├─ docs/                    # Dokumentasi proyek
+│  ├─ design/               # PRD & spesifikasi UI (Home v3, Settings, Manual Bridge)
+│  └─ papers/               # Dokumen akademik Pengolahan Citra Digital
+├─ releases/                # Paket rilis desktop lokal siap pakai (YuchiVers.exe)
+├─ outputs/                 # Output runtime lokal (exports/ & projects/)
+├─ YuchiVers.lnk            # Shortcut cepat ke YuchiVers.exe terbaru
+└─ Start-YuchiVers-Dev.cmd  # Launcher mode pengembangan
 ```
 
-Additional save, write-failure, export, and dynamic-origin checks are in
-`tests/test_api_workflow.py` (`test_verified_save_and_export`, `test_dynamic_origin`).
+---
 
-`tests/test_migration_regressions.py` contains 8 focused regression cases. It replays
-recorded real Shima predictions and injects controlled failure/cancellation cases;
-it does not train or run a new detector inference. `scripts/finalize_parity_evidence.py`
-audits retained runtime/GUI outputs and protected-file hashes without redoing inference.
-Actual model probes in `tests/check_cpu_fallback_real.py`, `tests/check_offline_ocr.py`,
-and `scripts/parity_inference_probe.py` should only be repeated when relevant code,
-runtime, configuration, or fixtures change.
+## Cara Menjalankan
 
-`tests/check_legacy.py` requires the copied fixture at
-`.cache\fixtures\legacy-copy.mangaclean`; never point a write test at the old
-application's project file. See the diagnostic report for current results and gaps.
+### A. Menjalankan Rilis Lokal (Siap Pakai)
+Cukup klik dua kali **`YuchiVers.lnk`** di root folder, atau jalankan **`YuchiVers.exe`** di dalam folder rilis yang tercatat pada `.cache/latest-release.json`.
+- Tidak memerlukan terminal, Vite, atau Cargo saat dijalankan.
+- Pertahankan folder `runtime/` tetap berdampingan dengan `YuchiVers.exe`.
 
-## Real manga validation checkpoint
+### B. Mode Pengembangan (Development)
+1. Pastikan dependensi terpasang:
+   ```powershell
+   npm install
+   .\.venv-standalone\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+2. Jalankan salah satu launcher:
+   ```powershell
+   .\Start-YuchiVers-Dev.cmd
+   ```
+   Launcher akan mengarahkan `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, dan cache sementara ke `.cache/` lokal workspace lalu membuka jendela desktop Tauri.
 
-TextRegion now supports native crop and reading-direction edits, with a selected-region overlay. Crop changes mark previous OCR Stale while retaining raw provenance; direction metadata does not rotate source pixels. Six real Japanese manga workflows and eight real-crop OCR requests were evaluated. Patterned text and rotated OCR remain partial; exact native1366/1920 and cold-start acceptance are incomplete. See `E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration\realworld-20261028\REPORT.md`. Packaging is gated; `scripts/release_preflight.py` inventories blockers without building/installing. New regression only: `.venv-standalone\Scripts\python.exe -B tests/test_text_region_editing.py`. Retained parity tests were not repeated.
-# Windows Local Release
+---
 
-Double-click **MangaClean.lnk** in this workspace, or `MangaClean.exe` inside
-the folder named in `.cache/latest-release.json`. Keep its `runtime` folder
-beside the executable. Launching this release does not run Vite, Cargo or a
-terminal. `Start-Yuchi-Dev.cmd` remains the explicit development entry point;
-the older `Start-Yuchi-Tauri.cmd` also still launches development mode.
+## Pengujian & Verifikasi
 
-This is a **local-machine release**, not yet a standalone distribution for
-another PC. Its CPU API Python is included; detector/OCR worker interpreters,
-model weights and Windows fonts remain the read-only existing prerequisites
-listed in `RELEASE_MANIFEST.json`. Do not move or modify those shared resources.
+Jalankan perintah berikut dari root workspace:
 
-Build/stage only when updating the application:
-`powershell -File scripts/build_release.ps1`.
-To stage an already-built executable without compiling again, use `-SkipBuild`.
-Interrupted staging can resume with `-SkipBuild -ResumeDirectory <release-folder>`;
-files are reused only after SHA-256 verification. No installer is run by these scripts.
+```powershell
+# 1. TypeScript check & production frontend build
+npm run build
 
+# 2. Frontend unit tests (129 tests)
+node --experimental-vm-modules --test tests/*.test.mjs
+
+# 3. Backend Python unit tests
+.\.venv-standalone\Scripts\python.exe -m unittest tests\test_manual_bridge.py tests\test_ocr_preprocessing_and_ppocr.py tests\test_p0_p1_regressions.py tests\test_release_staging.py
+```
+
+---
+
+## Build & Staging Rilis Desktop
+
+Untuk mem-build ulang `YuchiVers.exe` dan memperbarui `YuchiVers.lnk`:
+
+```powershell
+# Build Rust + Frontend + stage rilis baru ke releases/
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
+
+# Stage ulang tanpa kompilasi Rust ulang
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -SkipBuild
+```
+
+> **Catatan Rilis Lokal:** Paket di `releases/` adalah *local-machine release* yang menyertakan runtime Python API dan model ONNX lokal (`resources/models/`), sementara interpreter/checkpoint eksternal yang tercantum di `RELEASE_MANIFEST.json` tetap diakses secara *read-only*. Informasi lisensi komponen pihak ketiga tersedia di [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md).
+
+---
+
+## Penulis & Lisensi
+
+- **Author:** Bagas
+- **Proyek:** YuchiVers (Tauri Desktop Studio)
+- Lihat [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md) untuk atribusi pustaka & model pihak ketiga.

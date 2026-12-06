@@ -42,6 +42,7 @@ def main() -> None:
                VITE_YUCHI_API=f"http://127.0.0.1:{port}",
                npm_config_cache=str(CACHE / "npm"), TEMP=str(TEMP), TMP=str(TEMP),
                PYTHONPYCACHEPREFIX=str(CACHE / "pycache"),
+               PYTHONPATH=str(ROOT / "engine"),
                YUCHI_LABS_SETTINGS_DIR=str(CACHE / "settings"))
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     backend = subprocess.Popen([sys.executable, "-B", "-m", "backend.main", "--port", str(port)],

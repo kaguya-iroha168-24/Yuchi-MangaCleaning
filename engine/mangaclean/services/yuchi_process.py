@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import cv2
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 class DetectorUnavailable(RuntimeError):
@@ -143,7 +143,10 @@ def _resolve_portable_path(raw: str, env_var: str, relative_fallbacks: tuple[Pat
 
 
 def detection_config(provider=None):
-    config = json.loads((ROOT/'configs/detection.json').read_text(encoding='utf-8'))
+    det_cfg = ROOT / 'resources/configs/detection.json'
+    if not det_cfg.is_file():
+        det_cfg = ROOT / 'configs/detection.json'
+    config = json.loads(det_cfg.read_text(encoding='utf-8'))
     shima = config.pop('shima_v1', {})
     provider = provider or config['default_provider']
     config.update(provider='yuchi_v4', model_name='Yuchi Fine-Tuned v4', task='detect')
@@ -155,7 +158,7 @@ def detection_config(provider=None):
         (ROOT.parent / 'python/python.exe', ROOT / '.venv-standalone/Scripts/python.exe'),
     )
     ckpt_env = 'YUCHI_SHIMA_CHECKPOINT' if provider == 'shima_v1' else 'YUCHI_V4_CHECKPOINT'
-    ckpt_fallbacks = (ROOT / 'models/shima_v1/best.pt',) if provider == 'shima_v1' else (ROOT / 'models/yuchi_v4/best.pt',)
+    ckpt_fallbacks = (ROOT / 'resources/models/shima_v1/best.pt', ROOT / 'models/shima_v1/best.pt') if provider == 'shima_v1' else (ROOT / 'resources/models/yuchi_v4/best.pt', ROOT / 'models/yuchi_v4/best.pt')
     config['checkpoint'] = _resolve_portable_path(config.get('checkpoint', ''), ckpt_env, ckpt_fallbacks)
     return config
 

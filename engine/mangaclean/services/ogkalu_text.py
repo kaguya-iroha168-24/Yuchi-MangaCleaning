@@ -12,7 +12,7 @@ import numpy as np
 DETECTOR = 'ogkalu_v4_s_int8'
 CONFIDENCE = .175
 SFX_CONFIDENCE = .19
-MODEL = Path(__file__).resolve().parents[2] / 'models/ogkalu/detector-v4-s_int8.onnx'
+MODEL = Path(__file__).resolve().parents[3] / 'resources/models/ogkalu/detector-v4-s_int8.onnx'
 MODEL_SHA256 = '5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79'
 
 
@@ -200,7 +200,7 @@ def _session():
         if _SESSION is not None:
             return _SESSION
         if not MODEL.is_file():
-            raise RuntimeError('Ogkalu model missing. Restore the models/ogkalu folder for Text only.')
+            raise RuntimeError('Ogkalu model missing. Restore the resources/models/ogkalu folder for Text only.')
         with MODEL.open('rb') as stream:
             if file_digest(stream, 'sha256').hexdigest() != MODEL_SHA256:
                 raise RuntimeError('Ogkalu model checksum mismatch. Restore the verified model for Text only.')

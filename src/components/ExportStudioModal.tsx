@@ -112,7 +112,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
   const [chapterTitle, setChapterTitle] = useState(`Chapter ${defaultChapter}`);
   const [chapterNumber, setChapterNumber] = useState(defaultChapter);
   const [author, setAuthor] = useState('');
-  const [publisher, setPublisher] = useState('Yuchi Labs — MangaClean Atelier');
+  const [publisher, setPublisher] = useState('YuchiVers');
 
   // Flat / CBZ image options
   const [imageFormat, setImageFormat] = useState<'png' | 'jpg' | 'webp'>('png');
@@ -224,7 +224,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
           chapterTitle: chapterTitle.trim() || `Chapter ${defaultChapter}`,
           chapterNumber: chapterNumber.trim() || defaultChapter,
           author: author.trim(),
-          publisher: publisher.trim() || 'Yuchi Labs — MangaClean Atelier',
+          publisher: publisher.trim() || 'YuchiVers',
           language: defaultLang,
           readingDirection,
           includeCover,
