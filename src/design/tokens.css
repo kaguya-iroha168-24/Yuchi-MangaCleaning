@@ -1,58 +1,65 @@
 :root {
   color-scheme: dark;
 
-  /* 3-Level Flat Surfaces — Sumi Dark × Vermilion Ink (NO gradients, NO glows) */
-  --bg-canvas:          #0D0E11;
-  --bg-panel:           #14161B;
-  --bg-control:         #1C1F26;
-  --bg-control-hover:   #242833;
+  /* 3-Level Flat Surfaces — Graphite Night × Calm Blue (NO gradients, NO glows) */
+  --bg-canvas:          #14171C;
+  --bg-surface:         #1A1D24;
+  --bg-elevated:        #222630;
+  --bg-hover:           #2A2F3A;
 
   /* Borders (1px low-opacity only) */
-  --border-subtle:      rgba(255, 255, 255, 0.08);
-  --border-control:     rgba(255, 255, 255, 0.12);
+  --border:             rgba(255, 255, 255, 0.08);
+  --border-ctrl:        rgba(255, 255, 255, 0.12);
   --border-strong:      rgba(255, 255, 255, 0.18);
   --ring-page-active:   rgba(255, 255, 255, 0.40);
 
   /* Typography */
   --font-ui:            'Inter', 'Geist', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono:          'JetBrains Mono', 'Liberation Mono', Consolas, ui-monospace, monospace;
-  --text-primary:       #F4F3EE;
-  --text-secondary:     #9C9FA9;
-  --text-muted:         #6E7280;
-  --text-disabled:      #555966;
-  --text-done-primary:  #A8ABB5;
-  --text-done-secondary:#646876;
+  --text-primary:       #E8EAEE;
+  --text-secondary:     #A3A9B6;
+  --text-muted:         #838A99;
+  --text-disabled:      #616775;
+  --text-done-primary:  #A8AEBC;
+  --text-done-secondary:#788090;
 
-  /* Primary Accent — Vermilion Ink (STRICT: 1 Primary CTA per screen + thin 1.5px focus only) */
-  --accent-vermilion:    #E5484D;
-  --accent-vermilion-hi: #EE5A5F;
-  --accent-vermilion-70: rgba(229, 72, 77, 0.70);
-  --accent-vermilion-12: rgba(229, 72, 77, 0.12);
+  /* Primary Accent — Calm Blue (STRICT: 1 Primary CTA per screen + canvas selection + focus) */
+  --accent:             #2F6BEA;
+  --accent-hover:       #2459CC;
+  --accent-text:        #7FAEFF;
+  --accent-selection:   rgba(47, 107, 234, 0.18);
+  --on-accent:          #FFFFFF;
 
-  /* 3 Muted Semantic Statuses (NO orange, NO blue, NO purple) */
-  --status-ok:          #3FA66B;
+  /* Destructive & Brand Mark ONLY (NEVER used for Primary CTA) */
+  --danger:             #E5484D;
+
+  /* 3 Muted Semantic Statuses (unchanged) */
+  --ok:                 #3FA66B;
+  --status-ok:          var(--ok);
   --status-ok-70:       rgba(63, 166, 107, 0.70);
   --status-ok-bg:       rgba(63, 166, 107, 0.10);
 
-  --status-warn:        #D4A74A;
+  --warn:               #D4A74A;
+  --status-warn:        var(--warn);
   --status-warn-70:     rgba(212, 167, 74, 0.70);
   --status-warn-bg:     rgba(212, 167, 74, 0.10);
 
-  --status-error:       #E5848A;
+  --error:              #E5848A;
+  --status-error:       var(--error);
   --status-error-70:    rgba(229, 132, 138, 0.70);
   --status-error-bg:    rgba(229, 132, 138, 0.11);
 
   /* Page Rail Progress Bar (Neutral Progress Language) */
-  --rail-track:         #1C1F26;
+  --rail-track:         var(--bg-elevated);
   --rail-fill-active:   #C9CDD6;
   --rail-fill-done:     rgba(63, 166, 107, 0.70);
 
-  /* Neutral Interactive Controls (NO red toggles/scrubbers) */
+  /* Neutral Interactive Controls (NEVER blue) */
   --toggle-on-track:    #E4E5E9;
-  --toggle-on-knob:     #0D0E11;
-  --toggle-off-track:   #1C1F26;
-  --toggle-off-knob:    #787C8A;
-  --scrubber-fill:      #262A34;
+  --toggle-on-knob:     var(--bg-canvas);
+  --toggle-off-track:   var(--bg-elevated);
+  --toggle-off-knob:    var(--text-muted);
+  --scrubber-fill:      var(--bg-hover);
   --scrubber-edge:      #D4D5DC;
 
   /* Overlays */
@@ -77,46 +84,46 @@
   --rail-width:         192px;
   --inspector-width:    304px;
 
-  /* Legacy Studio Compatibility Mappings (all flattened to 3-surface Sumi Dark × Vermilion Ink) */
+  /* Component Surface & Focus Mappings (derived strictly from canonical tokens) */
+  --bg-panel:           var(--bg-surface);
+  --bg-control:         var(--bg-elevated);
+  --bg-control-hover:   var(--bg-hover);
   --bg-app:             var(--bg-canvas);
-  --bg-elevated:        var(--bg-control);
-  --bg-hover:           var(--bg-control-hover);
-  --bg-active:          var(--bg-control-hover);
-  --border:             var(--border-subtle);
-  --accent:             var(--accent-vermilion);
-  --accent-hover:       var(--accent-vermilion-hi);
-  --accent-subtle:      var(--accent-vermilion-12);
-  --focus-ring:         var(--accent-vermilion-70);
+  --bg-active:          var(--bg-hover);
+  --border-subtle:      var(--border);
+  --border-control:     var(--border-ctrl);
+  --accent-subtle:      var(--accent-selection);
+  --focus-ring:         var(--accent-text);
 
-  --status-raw:         var(--accent-vermilion-70);
+  --status-raw:         rgba(127, 174, 255, 0.70);
   --status-draft:       var(--status-warn-70);
   --status-done:        var(--status-ok-70);
-  --status-excluded:    #555966;
+  --status-excluded:    var(--text-disabled);
 
-  --mask-overlay:       rgba(229, 72, 77, 0.28);
-  --heal-brush:         rgba(229, 72, 77, 0.36);
-  --selection-bg:       rgba(229, 72, 77, 0.08);
-  --glass-bg:           var(--bg-panel);
-  --glass-border:       var(--border-control);
+  --mask-overlay:       rgba(47, 107, 234, 0.24);
+  --heal-brush:         rgba(47, 107, 234, 0.34);
+  --selection-bg:       var(--accent-selection);
+  --glass-bg:           var(--bg-surface);
+  --glass-border:       var(--border-ctrl);
   --glass-shadow:       var(--shadow-overlay);
 
   --studio-primary:     var(--bg-canvas);
-  --studio-panel:       var(--bg-panel);
-  --studio-elevated:    var(--bg-control);
-  --studio-hover:       var(--bg-control-hover);
-  --studio-border:      var(--border-subtle);
-  --studio-line:        var(--border-control);
-  --studio-accent:      var(--accent-vermilion);
-  --studio-accent-hover:var(--accent-vermilion-hi);
-  --studio-accent-ink:  var(--status-error);
-  --studio-on-accent:   #FFFFFF;
-  --studio-tint:        var(--accent-vermilion-12);
+  --studio-panel:       var(--bg-surface);
+  --studio-elevated:    var(--bg-elevated);
+  --studio-hover:       var(--bg-hover);
+  --studio-border:      var(--border);
+  --studio-line:        var(--border-ctrl);
+  --studio-accent:      var(--accent);
+  --studio-accent-hover:var(--accent-hover);
+  --studio-accent-ink:  var(--accent-text);
+  --studio-on-accent:   var(--on-accent);
+  --studio-tint:        var(--accent-selection);
   --studio-scrim:       var(--backdrop-palette);
   --studio-shadow:      rgba(0, 0, 0, 0.60);
   --studio-cleaned:     var(--rail-fill-active);
-  --studio-translated:  var(--accent-vermilion);
-  --studio-ready:       var(--status-ok);
-  --studio-redraw:      var(--status-error);
+  --studio-translated:  var(--accent);
+  --studio-ready:       var(--ok);
+  --studio-redraw:      var(--error);
   --studio-canvas:      var(--bg-canvas);
   --studio-text:        var(--text-primary);
   --studio-muted:       var(--text-secondary);
@@ -129,42 +136,42 @@
   --studio-status-height:    var(--statusbar-height);
 
   --home-bg:            var(--bg-canvas);
-  --home-surface:       var(--bg-panel);
-  --home-surface-hover: var(--bg-control);
-  --home-border:        var(--border-subtle);
-  --home-border-subtle: var(--border-subtle);
-  --home-accent:        var(--accent-vermilion);
-  --home-accent-hover:  var(--accent-vermilion-hi);
+  --home-surface:       var(--bg-surface);
+  --home-surface-hover: var(--bg-elevated);
+  --home-border:        var(--border);
+  --home-border-subtle: var(--border);
+  --home-accent:        var(--accent);
+  --home-accent-hover:  var(--accent-hover);
   --home-text-primary:  var(--text-primary);
   --home-text-secondary:var(--text-secondary);
   --home-text-muted:    var(--text-muted);
 
   /* Settings v2 Compact Kit Component Tokens (Yuchi-SettingUI.md §1) */
-  --set-bg-input:       var(--bg-canvas);          /* #0D0E11 */
-  --set-bg-dialog:      var(--bg-panel);           /* #14161B */
-  --set-bg-control:     var(--bg-control);         /* #1C1F26 */
-  --set-bg-control-hi:  var(--bg-control-hover);   /* #242833 */
+  --set-bg-input:       var(--bg-canvas);
+  --set-bg-dialog:      var(--bg-surface);
+  --set-bg-control:     var(--bg-elevated);
+  --set-bg-control-hi:  var(--bg-hover);
 
-  --set-border:         var(--border-subtle);      /* rgba(255, 255, 255, 0.08) */
-  --set-border-ctrl:    var(--border-control);     /* rgba(255, 255, 255, 0.12) */
-  --set-border-dialog:  var(--border-strong);      /* rgba(255, 255, 255, 0.18) */
-  --set-focus-ring:     rgba(255, 255, 255, 0.30); /* White 30% focus ring (NEVER red) */
+  --set-border:         var(--border);
+  --set-border-ctrl:    var(--border-ctrl);
+  --set-border-dialog:  var(--border-strong);
+  --set-focus-ring:     var(--accent-text);
 
-  --set-text-primary:   var(--text-primary);       /* #F4F3EE */
-  --set-text-secondary: var(--text-secondary);     /* #9C9FA9 */
-  --set-text-muted:     var(--text-muted);         /* #6E7280 */
+  --set-text-primary:   var(--text-primary);
+  --set-text-secondary: var(--text-secondary);
+  --set-text-muted:     var(--text-muted);
 
-  --set-cta:            var(--accent-vermilion);   /* #E5484D — ONLY Simpan */
-  --set-cta-hover:      var(--accent-vermilion-hi);/* #EE5A5F */
-  --set-ok:             var(--status-ok);          /* #3FA66B */
-  --set-ok-bg:          var(--status-ok-bg);       /* rgba(63, 166, 107, 0.10) */
-  --set-warn:           var(--status-warn);        /* #D4A74A */
-  --set-error:          var(--status-error);       /* #E5848A */
-  --set-error-bg:       var(--status-error-bg);    /* rgba(229, 132, 138, 0.11) */
+  --set-cta:            var(--accent);
+  --set-cta-hover:      var(--accent-hover);
+  --set-ok:             var(--ok);
+  --set-ok-bg:          var(--status-ok-bg);
+  --set-warn:           var(--warn);
+  --set-error:          var(--error);
+  --set-error-bg:       var(--status-error-bg);
 
-  --set-toggle-on:      var(--toggle-on-track);    /* #E4E5E9 */
-  --set-toggle-on-knob: var(--toggle-on-knob);     /* #0D0E11 */
-  --set-progress-fill:  var(--rail-fill-active);   /* #C9CDD6 */
+  --set-toggle-on:      var(--toggle-on-track);
+  --set-toggle-on-knob: var(--toggle-on-knob);
+  --set-progress-fill:  var(--rail-fill-active);
 
   --set-dialog-w:       560px;
   --set-dialog-max-h:   640px;
@@ -177,29 +184,29 @@
   --set-radius-dialog:  12px;
 
   /* Manual Bridge (.txt) Component Tokens (Yuchi-ManualBridgeUI.md §1) */
-  --mb-bg-input:        var(--bg-canvas);          /* #0D0E11 */
-  --mb-bg-modal:        var(--bg-panel);           /* #14161B */
-  --mb-bg-control:      var(--bg-control);         /* #1C1F26 */
-  --mb-bg-control-hi:   var(--bg-control-hover);   /* #242833 */
-  --mb-border:          var(--border-subtle);      /* rgba(255, 255, 255, 0.08) */
-  --mb-border-ctrl:     var(--border-control);     /* rgba(255, 255, 255, 0.12) */
-  --mb-border-modal:    var(--border-strong);      /* rgba(255, 255, 255, 0.18) */
-  --mb-focus-ring:      rgba(255, 255, 255, 0.30); /* Neutral focus ring (NOT red) */
-  --mb-text-primary:    var(--text-primary);       /* #F4F3EE */
-  --mb-text-secondary:  var(--text-secondary);     /* #9C9FA9 */
-  --mb-text-muted:      var(--text-muted);         /* #6E7280 */
-  --mb-cta:             var(--accent-vermilion);   /* #E5484D */
-  --mb-cta-hover:       var(--accent-vermilion-hi);/* #EE5A5F */
-  --mb-ok:              var(--status-ok);          /* #3FA66B */
+  --mb-bg-input:        var(--bg-canvas);
+  --mb-bg-modal:        var(--bg-surface);
+  --mb-bg-control:      var(--bg-elevated);
+  --mb-bg-control-hi:   var(--bg-hover);
+  --mb-border:          var(--border);
+  --mb-border-ctrl:     var(--border-ctrl);
+  --mb-border-modal:    var(--border-strong);
+  --mb-focus-ring:      var(--accent-text);
+  --mb-text-primary:    var(--text-primary);
+  --mb-text-secondary:  var(--text-secondary);
+  --mb-text-muted:      var(--text-muted);
+  --mb-cta:             var(--accent);
+  --mb-cta-hover:       var(--accent-hover);
+  --mb-ok:              var(--ok);
   --mb-ok-bg:           var(--status-ok-bg);
-  --mb-warn:            var(--status-warn);        /* #D4A74A */
+  --mb-warn:            var(--warn);
   --mb-warn-bg:         var(--status-warn-bg);
-  --mb-error:           var(--status-error);       /* #E5848A */
+  --mb-error:           var(--error);
   --mb-error-bg:        var(--status-error-bg);
-  --mb-toggle-on:       var(--toggle-on-track);    /* #E4E5E9 */
-  --mb-toggle-on-knob:  var(--toggle-on-knob);     /* #0D0E11 */
-  --mb-progress-track:  rgba(255, 255, 255, 0.08);
-  --mb-progress-fill:   var(--rail-fill-active);   /* #C9CDD6 */
+  --mb-toggle-on:       var(--toggle-on-track);
+  --mb-toggle-on-knob:  var(--toggle-on-knob);
+  --mb-progress-track:  var(--border);
+  --mb-progress-fill:   var(--rail-fill-active);
   --mb-modal-w:         560px;
   --mb-modal-max-h:     640px;
   --mb-preview-h:       200px;

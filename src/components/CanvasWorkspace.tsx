@@ -10,6 +10,7 @@ import type { RegionInteraction, RegionRect } from '../ui/regionEditing';
 import { ChevronsLeftRight, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Bubble, DetectionMode, TextRegion, Dialogue } from '../api';
 import { ViewportController, fitScale, imageOffset, roundedImageRect, toImage, visibleImageRect, zoomAt, type Point, type ViewMode } from '../ui/viewport';
+import { getCanvasTheme } from '../ui/canvasTheme';
 
 function useSize(ref: React.RefObject<HTMLDivElement | null>) {
   const [size, setSize] = useState({ width: 1, height: 1 });
@@ -242,6 +243,7 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
   const [draft, setDraft] = useState<[number, number, number, number] | null>(null);
   const [painting, setPainting] = useState(false);
   const scale = props.scale;
+  const canvasTheme = getCanvasTheme();
   const maskMode = props.tool.startsWith('mask-') || props.tool.startsWith('heal-');
   const touchUpMode = props.tool === 'heal-touchup';
   const brushEnabled = maskMode && props.onBrush && props.editable && !view.peek;
@@ -441,7 +443,7 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
             <Layer listening={false}>
               {props.maskOnly ? (
                 <>
-                  <Rect x={0} y={0} width={props.width} height={props.height} fill="#0D0E11" />
+                  <Rect x={0} y={0} width={props.width} height={props.height} fill={canvasTheme.bgCanvas} />
                   {props.mask && <CanvasImage image={props.mask} width={props.width} height={props.height} opacity={1} />}
                 </>
               ) : (
@@ -476,14 +478,14 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
                       x={st.points[0].x}
                       y={st.points[0].y}
                       radius={st.radius}
-                      fill={st.mode === 'erase' ? '#000000' : '#E5484D'}
+                      fill={st.mode === 'erase' ? '#000000' : canvasTheme.brushAdd}
                       globalCompositeOperation={st.mode === 'erase' ? 'destination-out' : 'source-over'}
                     />
                   ) : (
                     <Line
                       key={idx}
                       points={st.points.flatMap(point => [point.x, point.y])}
-                      stroke={st.mode === 'erase' ? '#000000' : '#E5484D'}
+                      stroke={st.mode === 'erase' ? '#000000' : canvasTheme.brushAdd}
                       strokeWidth={st.radius * 2}
                       lineCap="round"
                       lineJoin="round"
@@ -502,14 +504,14 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
                   points={[]}
                   stroke={
                     touchUpMode
-                      ? '#E5484D'
+                      ? canvasTheme.brushAdd
                       : props.tool === 'mask-erase' || (props.tool === 'heal-brush' && props.healBrushMode === 'erase')
-                        ? '#E5848A'
+                        ? canvasTheme.brushErase
                         : props.tool === 'heal-restore'
-                          ? '#3FA66B'
+                          ? canvasTheme.brushRestore
                           : props.tool === 'heal-pure' && props.pureColor
                             ? `rgb(${props.pureColor[0]},${props.pureColor[1]},${props.pureColor[2]})`
-                            : '#E5484D'
+                            : canvasTheme.brushAdd
                   }
                   strokeWidth={props.brushRadius * 2}
                   lineCap="round"
@@ -520,15 +522,15 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
                   ref={brushCursor}
                   visible={false}
                   radius={props.brushRadius}
-                  fill={touchUpMode ? 'transparent' : 'rgba(229, 72, 77, 0.14)'}
+                  fill={touchUpMode ? 'transparent' : canvasTheme.accentSelection}
                   stroke={
                     touchUpMode
-                      ? '#E5484D'
+                      ? canvasTheme.brushAdd
                       : props.tool === 'heal-brush' && props.healBrushMode === 'erase'
-                        ? '#E5848A'
+                        ? canvasTheme.brushErase
                         : props.tool === 'heal-restore'
-                          ? '#3FA66B'
-                          : '#E5484D'
+                          ? canvasTheme.brushRestore
+                          : canvasTheme.brushAdd
                   }
                   strokeWidth={(touchUpMode ? 1.25 : 1.5) / scale}
                   dash={touchUpMode ? [4 / scale, 3 / scale] : undefined}
@@ -543,10 +545,10 @@ const CanvasPane = memo(function CanvasPane(props: PaneProps) {
                   y={draft[1]}
                   width={draft[2]}
                   height={draft[3]}
-                  stroke="#E5484D"
+                  stroke={canvasTheme.selectionStroke}
                   strokeWidth={1.5 / scale}
                   dash={[6 / scale, 4 / scale]}
-                  fill="rgba(229, 72, 77, 0.08)"
+                  fill={canvasTheme.selectionFill}
                 />
               </Layer>
             )}
@@ -899,7 +901,7 @@ export function MiniMap({ controller, image }: { controller: ViewportController;
   const ratio = image ? Math.min(width / image.width, height / image.height) : 1;
   const imageWidth = image ? image.width * ratio : 0, imageHeight = image ? image.height * ratio : 0;
   const offset = { x: (width - imageWidth) / 2, y: (height - imageHeight) / 2 };
-  useEffect(() => { const target = canvas.current; if (!target) return; const dpr = window.devicePixelRatio || 1; target.width = width * dpr; target.height = height * dpr; const context = target.getContext('2d'); if (!context) return; context.scale(dpr, dpr); context.clearRect(0, 0, width, height); if (!image) return; context.drawImage(image, offset.x, offset.y, imageWidth, imageHeight); const [x, y, w, h] = visibleImageRect(metrics, view.pan); context.strokeStyle = '#E5484D'; context.lineWidth = 1.5; context.strokeRect(offset.x + x * ratio, offset.y + y * ratio, w * ratio, h * ratio); }, [image, imageWidth, imageHeight, metrics, offset.x, offset.y, ratio, view.pan]);
+  useEffect(() => { const target = canvas.current; if (!target) return; const dpr = window.devicePixelRatio || 1; target.width = width * dpr; target.height = height * dpr; const context = target.getContext('2d'); if (!context) return; context.scale(dpr, dpr); context.clearRect(0, 0, width, height); if (!image) return; context.drawImage(image, offset.x, offset.y, imageWidth, imageHeight); const [x, y, w, h] = visibleImageRect(metrics, view.pan); context.strokeStyle = getCanvasTheme().minimapViewport; context.lineWidth = 1.5; context.strokeRect(offset.x + x * ratio, offset.y + y * ratio, w * ratio, h * ratio); }, [image, imageWidth, imageHeight, metrics, offset.x, offset.y, ratio, view.pan]);
   const navigate = (event: React.PointerEvent<HTMLCanvasElement>) => { if (!image) return; const bounds = event.currentTarget.getBoundingClientRect(); const x = (event.clientX - bounds.left) * width / bounds.width, y = (event.clientY - bounds.top) * height / bounds.height; controller.update({ pan: { x: Math.max(0, Math.min(image.width, (x - offset.x) / ratio)) - image.width / 2, y: Math.max(0, Math.min(image.height, (y - offset.y) / ratio)) - image.height / 2 } }); };
   return <div className="mini-map"><div className="section-label">Mini-map</div><canvas ref={canvas} style={{ width, height }} aria-label="Mini-map: click or drag to pan the image" tabIndex={image ? 0 : -1} onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); navigate(event); }} onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) navigate(event); }} onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)} onKeyDown={event => { const directions: Record<string, Point> = { ArrowLeft: { x: -30, y: 0 }, ArrowRight: { x: 30, y: 0 }, ArrowUp: { x: 0, y: -30 }, ArrowDown: { x: 0, y: 30 } }; const delta = directions[event.key]; if (delta && image) { event.preventDefault(); controller.update({ pan: { x: view.pan.x + delta.x, y: view.pan.y + delta.y } }); } }} />{!image && <span>No source image</span>}</div>;
 }
@@ -908,6 +910,6 @@ export function LoupePreview({ controller, original, working }: { controller: Vi
   const pointer = useSyncExternalStore(controller.subscribePointer, controller.getPointer);
   const canvas = useRef<HTMLCanvasElement>(null);
   const image = pointer?.source === 'editing' ? working : original;
-  useEffect(() => { const target = canvas.current; if (!target) return; const width = 180, height = 92, dpr = window.devicePixelRatio || 1; target.width = width * dpr; target.height = height * dpr; const context = target.getContext('2d'); if (!context) return; context.scale(dpr, dpr); context.clearRect(0, 0, width, height); if (!pointer || !image) return; context.imageSmoothingEnabled = false; context.drawImage(image, pointer.point.x - width / 8, pointer.point.y - height / 8, width / 4, height / 4, 0, 0, width, height); context.strokeStyle = '#E5484D'; context.beginPath(); context.moveTo(width / 2 - 5, height / 2); context.lineTo(width / 2 + 5, height / 2); context.moveTo(width / 2, height / 2 - 5); context.lineTo(width / 2, height / 2 + 5); context.stroke(); }, [pointer, image]);
+  useEffect(() => { const target = canvas.current; if (!target) return; const width = 180, height = 92, dpr = window.devicePixelRatio || 1; target.width = width * dpr; target.height = height * dpr; const context = target.getContext('2d'); if (!context) return; context.scale(dpr, dpr); context.clearRect(0, 0, width, height); if (!pointer || !image) return; context.imageSmoothingEnabled = false; context.drawImage(image, pointer.point.x - width / 8, pointer.point.y - height / 8, width / 4, height / 4, 0, 0, width, height); context.strokeStyle = getCanvasTheme().loupeCrosshair; context.beginPath(); context.moveTo(width / 2 - 5, height / 2); context.lineTo(width / 2 + 5, height / 2); context.moveTo(width / 2, height / 2 - 5); context.lineTo(width / 2, height / 2 + 5); context.stroke(); }, [pointer, image]);
   return <div className="loupe-preview"><div className="section-label">Magnifier loupe <span>400%</span></div><canvas ref={canvas} style={{ width: 180, height: 92 }} aria-label="400 percent source-pixel magnifier" /><small>{pointer ? `${pointer.source} · ${Math.round(pointer.point.x)}, ${Math.round(pointer.point.y)}` : 'Move pointer over a page'}</small></div>;
 }

@@ -12,11 +12,13 @@ let refIndex=0,stage;
 const react={memo:fn=>fn,useRef:initial=>({current:++refIndex===2&&stage?stage:initial}),useState:initial=>[initial?.width===1?{width:1000,height:800}:initial,()=>{}],useEffect(){},useSyncExternalStore:(_subscribe,get)=>get()};
 const moduleFor=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const key of Object.keys(values))this.setExport(key,values[key]);},{context});
 const viewport=await compile('../src/ui/viewport.ts');await viewport.link(()=>{throw Error('Unexpected import');});await viewport.evaluate();
+const canvasTheme=await compile('../src/ui/canvasTheme.ts');await canvasTheme.link(()=>{throw Error('Unexpected import');});await canvasTheme.evaluate();
 const geometry=await compile('../src/ui/regionEditing.ts');await geometry.link(()=>{throw Error('Unexpected import');});await geometry.evaluate();
 const overlay=await compile('../src/components/TextRegionOverlay.tsx');await overlay.link(name=>name==='react'?moduleFor(react):name==='react/jsx-runtime'?moduleFor(jsx):geometry);await overlay.evaluate();
 const workspace=await compile('../src/components/CanvasWorkspace.tsx');await workspace.link(name=>{
  if(name==='react')return moduleFor(react);if(name==='react/jsx-runtime')return moduleFor(jsx);
  if(name.endsWith('/selection'))return selection;if(name.endsWith('/viewport'))return viewport;
+ if(name.endsWith('/canvasTheme'))return canvasTheme;
  if(name.endsWith('/qolContext'))return moduleFor({useQolCanvas:()=>null});
  if(name.endsWith('/MangaCleanIcons'))return moduleFor({DualCanvasSplitIcon:'DualCanvasSplitIcon'});
  if(name.endsWith('/TextRegionOverlay'))return overlay;

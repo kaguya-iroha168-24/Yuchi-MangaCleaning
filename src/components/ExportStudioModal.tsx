@@ -263,9 +263,9 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
     <ModalFrame title="Publisher Export Studio" onClose={props.onClose} className="atelier-settings-modal">
       <div className="w-[620px] max-w-[94vw] bg-[#111318] border border-[#252934] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-[#E5E7EB]">
         {/* Header */}
-        <header className="px-4 py-3 bg-[#14161B] border-b border-[#232730] flex items-center justify-between">
+        <header className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[#232730] flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-md bg-[#EF4444]/15 border border-[#EF4444]/40 flex items-center justify-center text-[#F87171]">
+            <div className="w-7 h-7 rounded-md bg-[var(--accent-selection)] border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent-text)]">
               <Download size={14} />
             </div>
             <div className="min-w-0">
@@ -309,13 +309,13 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                     }}
                     className={`p-2.5 rounded-lg border text-left transition-all flex items-start gap-2.5 ${
                       active
-                        ? 'bg-[#EF4444]/10 border-[#EF4444] shadow-[0_0_0_1px_rgba(239,68,68,0.25)]'
-                        : 'bg-[#14161B] border-[#232730] hover:border-[#323846]'
+                        ? 'bg-[var(--accent-selection)] border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] border-[#232730] hover:border-[#323846]'
                     }`}
                   >
                     <div
                       className={`w-7 h-7 rounded-md flex-none flex items-center justify-center mt-0.5 ${
-                        active ? 'bg-[#EF4444] text-white' : 'bg-[#0D0E11] text-[#9CA3AF] border border-[#232730]'
+                        active ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-canvas)] text-[#9CA3AF] border border-[#232730]'
                       }`}
                     >
                       <Icon size={14} />
@@ -324,7 +324,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-[11px] font-semibold text-[#F3F4F6] truncate">{card.title}</span>
                       </div>
-                      <span className="inline-block px-1.5 py-0.5 my-0.5 rounded bg-[#0D0E11] border border-[#232730] font-mono text-[9px] text-[#FCA5A5]">
+                      <span className="inline-block px-1.5 py-0.5 my-0.5 rounded bg-[var(--bg-canvas)] border border-[#232730] font-mono text-[9px] text-[var(--accent-text)]">
                         {card.extBadge}
                       </span>
                       <p className="text-[10px] text-[#9CA3AF] m-0 leading-snug">{card.subtitle}</p>
@@ -336,7 +336,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
           </div>
 
           {/* Format-Specific Controls */}
-          <div className="bg-[#14161B] border border-[#232730] rounded-lg p-3 flex flex-col gap-2.5">
+          <div className="bg-[var(--bg-surface)] border border-[#232730] rounded-lg p-3 flex flex-col gap-2.5">
             {format === 'krita' && (
               <>
                 <div className="flex items-center justify-between">
@@ -349,13 +349,13 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                 {/* Top-to-Bottom Z-order interactive checklist matching OpenRaster stack */}
                 <div className="flex flex-col gap-1.5">
                   {/* Layer 4 (Top): 04_Redraw_SFX */}
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded bg-[#0D0E11] border border-[#232730]">
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded bg-[var(--bg-canvas)] border border-[#232730]">
                     <label className="flex items-center gap-2 cursor-pointer text-[11px] text-[#E5E7EB]">
                       <input
                         type="checkbox"
                         checked={includeRedrawSfx}
                         onChange={e => setIncludeRedrawSfx(e.target.checked)}
-                        className="accent-[#EF4444]"
+                        className="accent-[var(--accent)]"
                       />
                       <Sparkles size={12} className="text-amber-400" />
                       <span>
@@ -367,14 +367,14 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   </div>
 
                   {/* Layer 3 (Typeset): 03_Typeset_Text */}
-                  <div className="flex flex-col gap-1.5 px-2.5 py-2 rounded bg-[#0D0E11] border border-[#232730]">
+                  <div className="flex flex-col gap-1.5 px-2.5 py-2 rounded bg-[var(--bg-canvas)] border border-[#232730]">
                     <div className="flex items-center justify-between gap-2">
                       <label className="flex items-center gap-2 cursor-pointer text-[11px] text-[#E5E7EB]">
                         <input
                           type="checkbox"
                           checked={includeTypeset}
                           onChange={e => setIncludeTypeset(e.target.checked)}
-                          className="accent-[#EF4444]"
+                          className="accent-[var(--accent)]"
                         />
                         <Type size={12} className="text-sky-400" />
                         <span>
@@ -382,12 +382,12 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                           03_Typeset_Text
                         </span>
                       </label>
-                      <div className="inline-flex rounded bg-[#14161B] border border-[#232730] p-0.5 text-[10px]">
+                      <div className="inline-flex rounded bg-[var(--bg-surface)] border border-[#232730] p-0.5 text-[10px]">
                         <button
                           type="button"
                           onClick={() => setSplitTypesetBubbles(false)}
                           className={`px-2 py-0.5 rounded transition-colors ${
-                            !splitTypesetBubbles ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                            !splitTypesetBubbles ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                           }`}
                         >
                           Merged Layer
@@ -396,7 +396,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                           type="button"
                           onClick={() => setSplitTypesetBubbles(true)}
                           className={`px-2 py-0.5 rounded transition-colors ${
-                            splitTypesetBubbles ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                            splitTypesetBubbles ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                           }`}
                         >
                           Group per Bubble
@@ -406,14 +406,14 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   </div>
 
                   {/* Layer 2 (Clean): 02_Cleaned_Inpaint */}
-                  <div className="flex flex-col gap-1.5 px-2.5 py-2 rounded bg-[#0D0E11] border border-[#232730]">
+                  <div className="flex flex-col gap-1.5 px-2.5 py-2 rounded bg-[var(--bg-canvas)] border border-[#232730]">
                     <div className="flex items-center justify-between gap-2">
                       <label className="flex items-center gap-2 cursor-pointer text-[11px] text-[#E5E7EB]">
                         <input
                           type="checkbox"
                           checked={includeCleaned}
                           onChange={e => setIncludeCleaned(e.target.checked)}
-                          className="accent-[#EF4444]"
+                          className="accent-[var(--accent)]"
                         />
                         <Layers size={12} className="text-emerald-400" />
                         <span>
@@ -421,12 +421,12 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                           02_Cleaned_Inpaint
                         </span>
                       </label>
-                      <div className="inline-flex rounded bg-[#14161B] border border-[#232730] p-0.5 text-[10px]">
+                      <div className="inline-flex rounded bg-[var(--bg-surface)] border border-[#232730] p-0.5 text-[10px]">
                         <button
                           type="button"
                           onClick={() => setCleanedPatchOnly(true)}
                           className={`px-2 py-0.5 rounded transition-colors ${
-                            cleanedPatchOnly ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                            cleanedPatchOnly ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                           }`}
                           title="Transparent alpha everywhere except repaired pixels — erase in Krita to reveal Raw underneath"
                         >
@@ -436,7 +436,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                           type="button"
                           onClick={() => setCleanedPatchOnly(false)}
                           className={`px-2 py-0.5 rounded transition-colors ${
-                            !cleanedPatchOnly ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                            !cleanedPatchOnly ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                           }`}
                         >
                           Full Canvas
@@ -446,13 +446,13 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   </div>
 
                   {/* Layer 1 (Base): 01_Original_Raw */}
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded bg-[#0D0E11] border border-[#232730]">
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded bg-[var(--bg-canvas)] border border-[#232730]">
                     <label className="flex items-center gap-2 cursor-pointer text-[11px] text-[#E5E7EB]">
                       <input
                         type="checkbox"
                         checked={includeOriginal}
                         onChange={e => setIncludeOriginal(e.target.checked)}
-                        className="accent-[#EF4444]"
+                        className="accent-[var(--accent)]"
                       />
                       <Lock size={12} className="text-[#9CA3AF]" />
                       <span>
@@ -470,7 +470,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                     type="checkbox"
                     checked={launchInKrita}
                     onChange={e => setLaunchInKrita(e.target.checked)}
-                    className="accent-[#EF4444]"
+                    className="accent-[var(--accent)]"
                   />
                   <span>Launch directly in Krita (or OS default handler) after export</span>
                 </label>
@@ -483,12 +483,12 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
                     {format === 'epub' ? 'EPUB 3.0 Fixed-Layout & Metadata' : 'CBZ ComicInfo.xml Metadata'}
                   </span>
-                  <div className="inline-flex rounded bg-[#0D0E11] border border-[#232730] p-0.5 text-[10px]">
+                  <div className="inline-flex rounded bg-[var(--bg-canvas)] border border-[#232730] p-0.5 text-[10px]">
                     <button
                       type="button"
                       onClick={() => setReadingDirection('rtl')}
                       className={`px-2 py-0.5 rounded transition-colors ${
-                        readingDirection === 'rtl' ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                        readingDirection === 'rtl' ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                       }`}
                     >
                       RTL (Japanese Manga)
@@ -497,7 +497,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       type="button"
                       onClick={() => setReadingDirection('ltr')}
                       className={`px-2 py-0.5 rounded transition-colors ${
-                        readingDirection === 'ltr' ? 'bg-[#EF4444] text-white font-medium' : 'text-[#9CA3AF]'
+                        readingDirection === 'ltr' ? 'bg-[var(--accent)] text-white font-medium' : 'text-[#9CA3AF]'
                       }`}
                     >
                       LTR
@@ -512,7 +512,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       type="text"
                       value={seriesTitle}
                       onChange={e => setSeriesTitle(e.target.value)}
-                      className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                      className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                     />
                   </label>
                   <div className="flex gap-1.5">
@@ -522,7 +522,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                         type="text"
                         value={chapterTitle}
                         onChange={e => setChapterTitle(e.target.value)}
-                        className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                        className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                       />
                     </label>
                     <label className="w-[62px] flex flex-col gap-1 text-[10px] text-[#9CA3AF]">
@@ -531,7 +531,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                         type="text"
                         value={chapterNumber}
                         onChange={e => setChapterNumber(e.target.value)}
-                        className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] font-mono text-[11px] text-[#F3F4F6]"
+                        className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] font-mono text-[11px] text-[#F3F4F6]"
                       />
                     </label>
                   </div>
@@ -542,7 +542,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       placeholder="Optional mangaka credit"
                       value={author}
                       onChange={e => setAuthor(e.target.value)}
-                      className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                      className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-[10px] text-[#9CA3AF]">
@@ -551,7 +551,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       type="text"
                       value={publisher}
                       onChange={e => setPublisher(e.target.value)}
-                      className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                      className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                     />
                   </label>
                 </div>
@@ -562,10 +562,10 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       type="checkbox"
                       checked={includeCover}
                       onChange={e => setIncludeCover(e.target.checked)}
-                      className="accent-[#EF4444]"
+                      className="accent-[var(--accent)]"
                     />
                     <span>Include Cover Page</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#0D0E11] border border-[#232730] font-mono text-[9px] text-[#9CA3AF]">
+                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] border border-[#232730] font-mono text-[9px] text-[#9CA3AF]">
                       {coverInfo.label}
                     </span>
                   </label>
@@ -575,7 +575,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       <select
                         value={imageFormat}
                         onChange={e => setImageFormat(e.target.value as 'png' | 'jpg' | 'webp')}
-                        className="min-h-[26px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                        className="min-h-[26px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                       >
                         <option value="png">PNG Lossless</option>
                         <option value="jpg">JPG High-Res</option>
@@ -594,7 +594,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
                     Flat Image Release Options
                   </span>
-                  <div className="inline-flex rounded bg-[#0D0E11] border border-[#232730] p-0.5 text-[10px]">
+                  <div className="inline-flex rounded bg-[var(--bg-canvas)] border border-[#232730] p-0.5 text-[10px]">
                     {(['png', 'jpg', 'webp'] as const).map(ext => (
                       <button
                         key={ext}
@@ -603,7 +603,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                         onClick={() => setImageFormat(ext)}
                         className={`px-2 py-0.5 rounded uppercase transition-colors disabled:opacity-35 ${
                           (flatTarget === 'typeset_only' ? 'png' : imageFormat) === ext
-                            ? 'bg-[#EF4444] text-white font-medium'
+                            ? 'bg-[var(--accent)] text-white font-medium'
                             : 'text-[#9CA3AF]'
                         }`}
                       >
@@ -629,8 +629,8 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       }}
                       className={`min-h-[28px] px-2 rounded border text-[10px] transition-colors ${
                         flatTarget === opt.id
-                          ? 'bg-[#EF4444]/15 border-[#EF4444] text-white font-medium'
-                          : 'bg-[#0D0E11] border-[#232730] text-[#9CA3AF] hover:text-[#E5E7EB]'
+                          ? 'bg-[var(--accent-selection)] border-[var(--accent)] text-white font-medium'
+                          : 'bg-[var(--bg-canvas)] border-[#232730] text-[#9CA3AF] hover:text-[#E5E7EB]'
                       }`}
                     >
                       {opt.label}
@@ -650,7 +650,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                       max={100}
                       value={quality}
                       onChange={e => setQuality(Number(e.target.value))}
-                      className="accent-[#EF4444] cursor-pointer"
+                      className="accent-[var(--accent)] cursor-pointer"
                     />
                   </div>
 
@@ -659,7 +659,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                     <select
                       value={namingPattern}
                       onChange={e => setNamingPattern(e.target.value as typeof namingPattern)}
-                      className="min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] text-[11px] text-[#F3F4F6]"
+                      className="min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[11px] text-[#F3F4F6]"
                     >
                       <option value="page_001">page_001.{imageFormat}</option>
                       <option value="001">001.{imageFormat}</option>
@@ -675,7 +675,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
           </div>
 
           {/* B. Scope & Destination Controls */}
-          <div className="bg-[#14161B] border border-[#232730] rounded-lg p-3 flex flex-col gap-2.5">
+          <div className="bg-[var(--bg-surface)] border border-[#232730] rounded-lg p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
                 2. Scope &amp; Destination
@@ -698,8 +698,8 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   onClick={() => setScope(pill.id)}
                   className={`min-h-[28px] px-2 rounded border text-[10px] transition-colors truncate ${
                     scope === pill.id
-                      ? 'bg-[#EF4444]/15 border-[#EF4444] text-white font-medium'
-                      : 'bg-[#0D0E11] border-[#232730] text-[#9CA3AF] hover:text-[#E5E7EB]'
+                      ? 'bg-[var(--accent-selection)] border-[var(--accent)] text-white font-medium'
+                      : 'bg-[var(--bg-canvas)] border-[#232730] text-[#9CA3AF] hover:text-[#E5E7EB]'
                   }`}
                 >
                   {pill.label}
@@ -715,7 +715,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   placeholder="e.g., 1-5, 8"
                   value={rangeExpr}
                   onChange={e => setRangeExpr(e.target.value)}
-                  className="flex-1 min-h-[28px] px-2 rounded bg-[#0D0E11] border border-[#232730] font-mono text-[11px] text-[#F3F4F6]"
+                  className="flex-1 min-h-[28px] px-2 rounded bg-[var(--bg-canvas)] border border-[#232730] font-mono text-[11px] text-[#F3F4F6]"
                 />
               </label>
             )}
@@ -726,12 +726,12 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                 placeholder={`Default: ${defaultDirHint}`}
                 value={destinationDir}
                 onChange={e => setDestinationDir(e.target.value)}
-                className="flex-1 min-h-[30px] px-2.5 rounded bg-[#0D0E11] border border-[#232730] font-mono text-[10px] text-[#E5E7EB]"
+                className="flex-1 min-h-[30px] px-2.5 rounded bg-[var(--bg-canvas)] border border-[#232730] font-mono text-[10px] text-[#E5E7EB]"
               />
               <button
                 type="button"
                 onClick={() => void handleBrowseFolder()}
-                className="min-h-[30px] px-3 rounded bg-[#0D0E11] border border-[#232730] hover:border-[#4B5563] text-[11px] text-[#E5E7EB] flex items-center gap-1.5"
+                className="min-h-[30px] px-3 rounded bg-[var(--bg-canvas)] border border-[#232730] hover:border-[#4B5563] text-[11px] text-[#E5E7EB] flex items-center gap-1.5"
               >
                 <FolderOpen size={13} />
                 <span>Browse…</span>
@@ -741,13 +741,13 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
 
           {/* Packaging Progress / Error / Success Banner */}
           {exporting && (
-            <div className="p-2.5 rounded-lg bg-[#14161B] border border-[#232730] flex flex-col gap-1.5">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[#232730] flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-[11px] text-[#E5E7EB]">
                 <span>Packaging {format.toUpperCase()} archive…</span>
                 <span className="font-mono text-[10px] text-[#9CA3AF]">{estimatedPageCount} page(s)</span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[#0D0E11] overflow-hidden">
-                <div className="h-full w-2/3 bg-[#EF4444] rounded-full animate-pulse" />
+              <div className="h-1.5 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                <div className="h-full w-2/3 bg-[var(--accent)] rounded-full animate-pulse" />
               </div>
             </div>
           )}
@@ -774,7 +774,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
                   <button
                     type="button"
                     onClick={() => void handleReveal(result.primaryPath)}
-                    className="min-h-[26px] px-2 rounded bg-[#0D0E11] border border-emerald-500/40 text-[10px] text-emerald-200 hover:bg-emerald-900/40 flex items-center gap-1"
+                    className="min-h-[26px] px-2 rounded bg-[var(--bg-canvas)] border border-emerald-500/40 text-[10px] text-emerald-200 hover:bg-emerald-900/40 flex items-center gap-1"
                   >
                     <FolderOpen size={11} />
                     <span>Reveal</span>
@@ -797,7 +797,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
         </div>
 
         {/* Sticky Footer */}
-        <footer className="px-4 py-2.5 bg-[#14161B] border-t border-[#232730] flex items-center justify-between">
+        <footer className="px-4 py-2.5 bg-[var(--bg-surface)] border-t border-[#232730] flex items-center justify-between">
           <span className="text-[10px] font-mono text-[#9CA3AF]">
             {estimatedPageCount} page{estimatedPageCount === 1 ? '' : 's'} ·{' '}
             {format === 'krita' ? 'RGBA Layered OpenRaster' : format.toUpperCase()}
@@ -807,7 +807,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
               type="button"
               disabled={exporting}
               onClick={props.onClose}
-              className="min-h-[30px] px-3 rounded-md bg-[#0D0E11] border border-[#232730] hover:border-[#4B5563] text-[11px] text-[#D1D5DB] transition-colors"
+              className="min-h-[30px] px-3 rounded-md bg-[var(--bg-canvas)] border border-[#232730] hover:border-[#4B5563] text-[11px] text-[#D1D5DB] transition-colors"
             >
               Close
             </button>
@@ -815,7 +815,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
               type="button"
               disabled={exporting || estimatedPageCount === 0}
               onClick={() => void handleExport()}
-              className="min-h-[30px] px-4 rounded-md bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-45 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+              className="min-h-[30px] px-4 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
             >
               <Download size={13} />
               <span>{exporting ? 'Exporting…' : ctaLabel}</span>

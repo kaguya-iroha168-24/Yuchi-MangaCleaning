@@ -355,8 +355,8 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
 .workspace-drop-card {
   padding: 22px 28px;
   border-radius: 14px;
-  border: 2px dashed #E11D48;
-  background: #13161E;
+  border: 2px dashed var(--accent);
+  background: var(--bg-surface);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
   display: flex;
   flex-direction: column;
@@ -446,13 +446,13 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
   margin-top: 4px;
   padding: 5px 8px;
   border-radius: 5px;
-  background: rgba(225, 29, 72, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--status-warn-bg);
+  border: 1px solid rgba(212, 167, 74, 0.45);
 }
 .overflow-warning-chip {
   font-size: 11px;
   font-weight: 600;
-  color: #FBBF24;
+  color: var(--status-warn);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -463,9 +463,9 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
   padding: 3px 8px;
   min-height: 24px;
   border-radius: 4px;
-  background: #E11D48 !important;
-  color: #FFFFFF !important;
-  border: 1px solid #FB7185 !important;
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  border: 1px solid var(--accent) !important;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -544,9 +544,7 @@ details {margin:12px 0} summary {cursor:pointer;color:var(--studio-muted);paddin
   height: 2px;
   z-index: 45;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, #E11D48 45%, #FB7185 55%, transparent 100%);
-  background-size: 200% 100%;
-  animation: yuchi-page-switch-slide 0.7s linear infinite;
+  background: var(--accent);
 }
 @keyframes yuchi-page-switch-slide {
   from { background-position: 150% 0; }

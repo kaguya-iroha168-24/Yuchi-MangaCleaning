@@ -2,7 +2,7 @@
 
 > **Cakupan:** Desain final Settings Yuchi yang di-ACC (`05.1` – `05.1g` di FigCraft `Yuchi_HyperFlow_UI`).
 > **Arsitektur:** Satu dialog **satu kolom (`560×640`)** tanpa sidebar, tanpa tab, dan tanpa pencarian global, ditambah **2 sub-dialog kecil terpisah (`520×540`)** untuk **Editor prompt** dan **Atur pintasan**.
-> **Basis Visual:** Identik dengan sistem **Yuchi Hyper-Flow v2.0** di `YuchiDesain.md` (3 permukaan flat `#0D0E11` / `#14161B` / `#1C1F26`, ikon `lucide-react` stroke `1.5px`, min `11px`, nol gradasi, nol glow, nol emoji).
+> **Basis Visual:** Identik dengan sistem **Yuchi Hyper-Flow v2.0** di `YuchiDesain.md` (3 permukaan flat `#14171C` / `#1A1D24` / `#222630`, ikon `lucide-react` stroke `1.5px`, min `11px`, nol gradasi, nol glow, nol emoji).
 
 ---
 
@@ -20,23 +20,23 @@
 ```css
 :root {
   /* 3-Level Flat Surfaces */
-  --set-bg-input:       #0D0E11; /* Well input, dropdown, segmented well, textarea */
-  --set-bg-dialog:      #14161B; /* Permukaan dialog, header & footer sticky */
-  --set-bg-control:     #1C1F26; /* Tombol secondary, segmen aktif, hover baris */
+  --set-bg-input:       #14171C; /* Well input, dropdown, segmented well, textarea */
+  --set-bg-dialog:      #1A1D24; /* Permukaan dialog, header & footer sticky */
+  --set-bg-control:     #222630; /* Tombol secondary, segmen aktif, hover baris */
 
   /* Borders & Focus */
   --set-border:         rgba(255, 255, 255, 0.08); /* Divider section & header/footer */
   --set-border-ctrl:    rgba(255, 255, 255, 0.12); /* Border input, dropdown, tombol */
   --set-border-dialog:  rgba(255, 255, 255, 0.18); /* Border luar dialog */
-  --set-focus-ring:     rgba(255, 255, 255, 0.30); /* Fokus input & rebind pintasan (BUKAN merah) */
+  --set-focus-ring:     #7FAEFF; /* Fokus input & rebind pintasan (BUKAN merah) */
 
   /* Typography */
-  --set-text-primary:   #F4F3EE;
-  --set-text-secondary: #9C9FA9;
-  --set-text-muted:     #6E7280;
+  --set-text-primary:   #E8EAEE;
+  --set-text-secondary: #A3A9B6;
+  --set-text-muted:     #838A99;
 
   /* Accent & 3 Muted Semantic Statuses */
-  --set-cta:            #E5484D; /* HANYA untuk tombol Simpan */
+  --set-cta:            #2F6BEA; /* HANYA untuk tombol Simpan */
   --set-ok:             #3FA66B;
   --set-ok-bg:          rgba(63, 166, 107, 0.10);
   --set-warn:           #D4A74A; /* Titik "belum disimpan" */
@@ -45,7 +45,7 @@
 
   /* Neutral Controls */
   --set-toggle-on:      #E4E5E9;
-  --set-toggle-on-knob: #0D0E11;
+  --set-toggle-on-knob: #14171C;
   --set-progress-fill:  #C9CDD6;
 
   /* Metrics (4/8px Grid) */
@@ -98,8 +98,8 @@
 
 ### Sticky Footer (`52px`)
 - Kiri — indikator status simpan:
-  - **Bersih (tidak ada perubahan):** ikon `Check 14px` `#3FA66B` + `"Semua perubahan tersimpan"` (`12px` muted). Tombol `Simpan` **nonaktif** (`opacity: 0.50`, background `#1C1F26`).
-  - **Ada perubahan:** titik `6px` `#D4A74A` + `"N perubahan belum disimpan"` (`12px` `#9C9FA9`). Tombol `Simpan` **aktif** (flat Vermilion `#E5484D`).
+  - **Bersih (tidak ada perubahan):** ikon `Check 14px` `#3FA66B` + `"Semua perubahan tersimpan"` (`12px` muted). Tombol `Simpan` **nonaktif** (`opacity: 0.50`, background `#222630`).
+  - **Ada perubahan:** titik `6px` `#D4A74A` + `"N perubahan belum disimpan"` (`12px` `#A3A9B6`). Tombol `Simpan` **aktif** (flat Vermilion `#E5484D`).
 - Kanan:
   - `Batal` (`Button/Ghost` + chip netral `Esc`)
   - `Simpan` (`Button/Primary` + chip netral `Ctrl+↵`)
@@ -112,7 +112,7 @@
 *Seluruh isi section ini muat 100% di viewport atas tanpa scroll.*
 
 1. **Baris 1 — Penyedia & Bahasa target (1 baris, gap `12px`):**
-   - Kiri (`328px`): Segmented control **Penyedia** (`Gemini` | `OpenAI` | `Anthropic` | `Lokal`, tinggi `32px`). Item aktif `#1C1F26` + teks `#F4F3EE`.
+   - Kiri (`328px`): Segmented control **Penyedia** (`Gemini` | `OpenAI` | `Anthropic` | `Lokal`, tinggi `32px`). Item aktif `#222630` + teks `#E8EAEE`.
    - Kanan (`180px`): Dropdown searchable **Bahasa target** (`Indonesia (ID)`, tinggi `32px`).
 2. **Baris 2 — API Key (1 baris field + status chip + Test):**
    - Header baris: label `"API Key"` (`11px` muted) di kiri + **1 chip status** di kanan:
@@ -126,7 +126,7 @@
    - Tombol `Test` (`68×32`, `Button/Secondary`) tepat di kanan field.
    - Baris bantu bawah (`11px`): kiri `"Terenkripsi di perangkat ini"`, kanan tautan netral `"Dapatkan key"`.
 3. **Baris 3 — Model (`520×32` Dropdown kaya informasi):**
-   - Kiri: nama model (`gemini-2.5-flash-lite`, `Mono 12px` semibold) + chip netral `Disarankan` (`#1C1F26`, `11px`).
+   - Kiri: nama model (`gemini-2.5-flash-lite`, `Mono 12px` semibold) + chip netral `Disarankan` (`#222630`, `11px`).
    - Kanan: dua indikator 3-titik netral **`Cepat` (`● ● ●`)** dan **`Biaya` (`● ○ ○`)** + `ChevronDown`. Nol emoji, nol badge warna-warni.
 4. **Baris 4 — Prompt terjemahan (Dropdown + Ghost `Kustomisasi`):**
    - Kiri (`416×32`): Dropdown 4 preset (`Natural Santai`, `Formal`, `Literal`, `Kustom`). Saat dropdown dibuka, tiap opsi menampilkan judul + deskripsi 1 baris.
@@ -141,7 +141,7 @@
 - **2 Dropdown berdampingan dalam 1 baris (2 kolom, masing-masing `254px`, gap `12px`):**
   - Kiri: **Model deteksi** (`ComicTextDetector v2` · status `Terpasang` / `Unduh` / `Perlu GPU`) + meta mono di bawah (`Cepat · 1.2 GB VRAM · 84 MB`).
   - Kanan: **Mode inpainting** (`Auto LaMa (ONNX)` · status `Terpasang` / `Unduh` / `Perlu GPU`) + meta mono di bawah (`Cepat · 1.4 GB VRAM · 198 MB`).
-- **Progress unduh:** saat status mengunduh (`05.1c`), teks meta berubah menjadi `Mengunduh 48% · 198 MB` dengan **progress bar tipis `3px`** (`#C9CDD6` di atas track `#1C1F26`) tepat di bawah dropdown terkait.
+- **Progress unduh:** saat status mengunduh (`05.1c`), teks meta berubah menjadi `Mengunduh 48% · 198 MB` dengan **progress bar tipis `3px`** (`#C9CDD6` di atas track `#222630`) tepat di bawah dropdown terkait.
 
 ---
 
@@ -150,18 +150,18 @@ Empat baris seragam (`height: 40px`, label `Inter 12px` di kiri, kontrol `32px` 
 
 | Baris | Kontrol Kanan | Opsi / Detail |
 |---|---|---|
-| **Tema** | Segmented (`184×32`) | `Sumi Dark` (aktif `#1C1F26`) \| `Washi Light` |
-| **Format ekspor default** | Segmented (`176×32`) | `CBZ` (aktif `#1C1F26`) \| `PSD` \| `PNG` |
+| **Tema** | Segmented (`184×32`) | `Sumi Dark` (aktif `#222630`) \| `Washi Light` |
+| **Format ekspor default** | Segmented (`176×32`) | `CBZ` (aktif `#222630`) \| `PSD` \| `PNG` |
 | **Folder tujuan** | Path mono + `Ubah` (`64×32`) | `~/Yuchi/Exports` (`Mono 11px`) + tombol secondary `Ubah` |
 | **Bahasa antarmuka** | Dropdown (`156×32`) | `Indonesia` \| `English` \| `日本語` |
 
 ---
 
 ### 3.4 Section 4 — Lanjutan (Accordion Dilipat, `05.1d` ↔ `05.1e`)
-- **Tertutup (default — `05.1d`):** satu tombol kartu (`h: 44px`, `#0D0E11`, `radius: 10px`), ikon `SlidersHorizontal 16px` kiri, judul `Lanjutan` + hint `Font default, preset 1–5, Auto-Fit, Pintasan, Tentang`, dan `ChevronDown 14px` kanan.
-- **Terbuka inline (`05.1e`):** menyatu menjadi satu kartu (`#14161B`, `border 1px`, `radius 12px`, tanpa shadow, header `#1C1F26` + `ChevronDown 16px`) berisi 4 baris:
-  1. **Font default & preset:** Dropdown font (`CC Wild Words`, `32px`) + segmented preset `1 · 2 · 3 · 4 · 5` (aktif `#1C1F26` + underline tipis `1.5px #E5484D`).
-  2. **Auto-Fit default:** label + deskripsi `11px` di kiri, **Toggle ON netral** (`#E4E5E9` track + `#0D0E11` knob) di kanan.
+- **Tertutup (default — `05.1d`):** satu tombol kartu (`h: 44px`, `#14171C`, `radius: 10px`), ikon `SlidersHorizontal 16px` kiri, judul `Lanjutan` + hint `Font default, preset 1–5, Auto-Fit, Pintasan, Tentang`, dan `ChevronDown 14px` kanan.
+- **Terbuka inline (`05.1e`):** menyatu menjadi satu kartu (`#1A1D24`, `border 1px`, `radius 12px`, tanpa shadow, header `#222630` + `ChevronDown 16px`) berisi 4 baris:
+  1. **Font default & preset:** Dropdown font (`CC Wild Words`, `32px`) + segmented preset `1 · 2 · 3 · 4 · 5` (aktif `#222630` + underline tipis `1.5px #E5484D`).
+  2. **Auto-Fit default:** label + deskripsi `11px` di kiri, **Toggle ON netral** (`#E4E5E9` track + `#14171C` knob) di kanan.
   3. **Pintasan keyboard:** tombol secondary `Atur pintasan...` (`32px`) → membuka sub-dialog **`05.1g`**.
   4. **Tentang Yuchi:** `v2.0.0 · Local-first Tauri + ONNX · MIT` (`Mono 11px`, 1 baris rata kanan).
 
@@ -173,7 +173,7 @@ Empat baris seragam (`height: 40px`, label `Inter 12px` di kiri, kontrol `32px` 
 Muncul di atas dialog utama saat user mengklik `Kustomisasi` di section Terjemahan.
 - **Header (`48px`):** judul `"Editor prompt"` (`14px` semibold) + pill penghitung token (`148 token`, `Mono 11px`) + tombol tutup `×`.
 - **Body:**
-  - Editor teks tinggi penuh (`480×336`, `#0D0E11`, ring fokus putih 30%, `Liberation/JetBrains Mono 12px`, `line-height: 19px`) menampilkan **seluruh prompt tanpa terpotong** dengan scroll internal.
+  - Editor teks tinggi penuh (`480×336`, `#14171C`, ring fokus putih 30%, `Liberation/JetBrains Mono 12px`, `line-height: 19px`) menampilkan **seluruh prompt tanpa terpotong** dengan scroll internal.
   - Baris **Sisipkan variabel** (`11px` muted): 4 chip mono klik-untuk-sisip (`{source}`, `{glossary}`, `{speaker}`, `{target_lang}`).
 - **Footer (`56px`):** kiri `Reset ke preset` (`Button/Ghost`), kanan `Simpan sebagai preset baru` (`Button/Secondary`) dan `Simpan [Ctrl+↵]` (`Button/Primary`).
 
@@ -182,7 +182,7 @@ Muncul di atas dialog utama saat user mengklik `Atur pintasan...` di accordion L
 - **Header (`48px`):** judul `"Atur pintasan"` (`14px` semibold) + tombol tutup `×`.
 - **Toolbar atas:** input pencarian ringkas (`Cari aksi atau pintasan...`, `32px`) + tombol ghost `Reset semua`.
 - **Daftar pintasan:** baris seragam `44px` (label `12px` + deskripsi `11px` di kiri, chip shortcut `Mono 11px` klik-untuk-ubah di kanan, divider `1px`).
-  - **State rebinding aktif:** baris memakai background `#1C1F26`, chip memakai ring fokus putih 30% (`#FFFFFF4D`) dengan teks `"Tekan tombol..."`.
+  - **State rebinding aktif:** baris memakai background `#222630`, chip memakai ring fokus putih 30% (`#FFFFFF4D`) dengan teks `"Tekan tombol..."`.
 - **Footer (`56px`):** kiri `"Perubahan pintasan tersimpan otomatis"`, kanan tombol secondary `Selesai`.
 
 ---

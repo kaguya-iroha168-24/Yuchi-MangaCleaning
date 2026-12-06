@@ -142,8 +142,8 @@ export function LayersPanel(props: LayersPanelProps) {
         onPointerCancel={stopPeek}
         className={`w-full min-h-[28px] px-2.5 py-1.5 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-all duration-150 ${
           peeking
-            ? 'bg-[#EF4444]/20 border-[#EF4444] text-[#FCA5A5]'
-            : 'bg-[#14161B] border-[#232730] text-[#9CA3AF] hover:text-[#F3F4F6] hover:border-[#323846]'
+            ? 'bg-[var(--accent-selection)] border-[var(--accent)] text-[var(--accent-text)]'
+            : 'bg-[var(--bg-surface)] border-[#232730] text-[#9CA3AF] hover:text-[#F3F4F6] hover:border-[#323846]'
         }`}
       >
         <Eye size={13} />
@@ -166,8 +166,8 @@ export function LayersPanel(props: LayersPanelProps) {
             <div
               key={layer.id}
               onClick={() => setSelectedLayer(layer.id)}
-              className={`bg-[#14161B] border rounded-md p-2 flex flex-col gap-2 cursor-pointer transition-colors duration-150 ${
-                isSelected ? 'border-[#EF4444]/70 bg-[#181B22]' : 'border-[#232730] hover:border-[#323846]'
+              className={`bg-[var(--bg-surface)] border rounded-md p-2 flex flex-col gap-2 cursor-pointer transition-colors duration-150 ${
+                isSelected ? 'border-[var(--accent)]/70 bg-[#181B22]' : 'border-[#232730] hover:border-[#323846]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -184,7 +184,7 @@ export function LayersPanel(props: LayersPanelProps) {
                       layer.visibleDisabled
                         ? 'opacity-35 cursor-not-allowed border-transparent text-[#6B7280]'
                         : layer.visible
-                          ? 'bg-[#1C1F26] border-[#2D323E] text-[#F3F4F6] hover:border-[#4B5563]'
+                          ? 'bg-[var(--bg-elevated)] border-[#2D323E] text-[#F3F4F6] hover:border-[#4B5563]'
                           : 'bg-transparent border-transparent text-[#6B7280] hover:text-[#9CA3AF]'
                     }`}
                   >
@@ -215,8 +215,8 @@ export function LayersPanel(props: LayersPanelProps) {
                     }}
                     className={`w-7 h-7 flex-none rounded flex items-center justify-center border transition-colors ${
                       layer.locked
-                        ? 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#FCA5A5]'
-                        : 'bg-transparent border-transparent text-[#6B7280] hover:text-[#D1D5DB] hover:bg-[#1C1F26]'
+                        ? 'bg-[var(--accent-selection)] border-[var(--accent)]/60 text-[var(--accent-text)]'
+                        : 'bg-transparent border-transparent text-[#6B7280] hover:text-[#D1D5DB] hover:bg-[var(--bg-elevated)]'
                     }`}
                     title={layer.locked ? 'Locked' : 'Unlocked'}
                   >
@@ -234,7 +234,7 @@ export function LayersPanel(props: LayersPanelProps) {
                   <div className="relative flex-1 h-5 flex items-center">
                     <div className="w-full h-1.5 rounded-full bg-[#232730] overflow-hidden">
                       <div
-                        className="h-full bg-[#EF4444] rounded-full"
+                        className="h-full bg-[var(--accent)] rounded-full"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -248,7 +248,7 @@ export function LayersPanel(props: LayersPanelProps) {
                       className="studio-range-overlay"
                     />
                   </div>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0D0E11] border border-[#232730] text-[#F3F4F6] w-10 text-right">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] border border-[#232730] text-[#F3F4F6] w-10 text-right">
                     {pct}%
                   </span>
                 </div>
@@ -275,11 +275,11 @@ export function LayersPanel(props: LayersPanelProps) {
             onClick={() => props.onShowRegions(!props.showRegions)}
             className={`min-h-[28px] px-2 py-1.5 rounded-md border text-[11px] flex items-center gap-1.5 transition-colors duration-150 ${
               props.showRegions
-                ? 'bg-[#1C1F26] border-[#EF4444]/60 text-[#F3F4F6]'
-                : 'bg-[#14161B] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
+                ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/60 text-[#F3F4F6]'
+                : 'bg-[var(--bg-surface)] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
             }`}
           >
-            <Hash size={12} className={props.showRegions ? 'text-[#EF4444]' : 'text-[#6B7280]'} />
+            <Hash size={12} className={props.showRegions ? 'text-[var(--accent-text)]' : 'text-[#6B7280]'} />
             <span className="truncate">Bounding Boxes</span>
           </button>
 
@@ -289,11 +289,11 @@ export function LayersPanel(props: LayersPanelProps) {
             onClick={() => props.onShowSelection(!props.showSelection)}
             className={`min-h-[28px] px-2 py-1.5 rounded-md border text-[11px] flex items-center gap-1.5 transition-colors duration-150 ${
               props.showSelection
-                ? 'bg-[#1C1F26] border-[#EF4444]/60 text-[#F3F4F6]'
-                : 'bg-[#14161B] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
+                ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/60 text-[#F3F4F6]'
+                : 'bg-[var(--bg-surface)] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
             }`}
           >
-            <Move size={12} className={props.showSelection ? 'text-[#EF4444]' : 'text-[#6B7280]'} />
+            <Move size={12} className={props.showSelection ? 'text-[var(--accent-text)]' : 'text-[#6B7280]'} />
             <span className="truncate">Transform Handles</span>
           </button>
 
@@ -303,11 +303,11 @@ export function LayersPanel(props: LayersPanelProps) {
             onClick={() => props.onShowBoxes(!props.showBoxes)}
             className={`min-h-[28px] px-2 py-1.5 rounded-md border text-[11px] flex items-center gap-1.5 transition-colors duration-150 ${
               props.showBoxes
-                ? 'bg-[#1C1F26] border-[#EF4444]/60 text-[#F3F4F6]'
-                : 'bg-[#14161B] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
+                ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/60 text-[#F3F4F6]'
+                : 'bg-[var(--bg-surface)] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
             }`}
           >
-            <Scan size={12} className={props.showBoxes ? 'text-[#EF4444]' : 'text-[#6B7280]'} />
+            <Scan size={12} className={props.showBoxes ? 'text-[var(--accent-text)]' : 'text-[#6B7280]'} />
             <span className="truncate">OCR Candidates</span>
           </button>
 
@@ -318,13 +318,13 @@ export function LayersPanel(props: LayersPanelProps) {
             onClick={() => props.onShowMask(!props.showMask)}
             className={`min-h-[28px] px-2 py-1.5 rounded-md border text-[11px] flex items-center gap-1.5 transition-colors duration-150 ${
               !props.hasMask
-                ? 'opacity-40 cursor-not-allowed bg-[#14161B] border-[#232730] text-[#6B7280]'
+                ? 'opacity-40 cursor-not-allowed bg-[var(--bg-surface)] border-[#232730] text-[#6B7280]'
                 : props.showMask
-                  ? 'bg-[#1C1F26] border-[#EF4444]/60 text-[#F3F4F6]'
-                  : 'bg-[#14161B] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
+                  ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/60 text-[#F3F4F6]'
+                  : 'bg-[var(--bg-surface)] border-[#232730] text-[#9CA3AF] hover:border-[#323846]'
             }`}
           >
-            <span className="w-2.5 h-2.5 rounded-full flex-none bg-[#EF4444]/50 border border-[#EF4444]" />
+            <span className="w-2.5 h-2.5 rounded-full flex-none bg-[var(--accent)]/50 border border-[var(--accent)]" />
             <span className="truncate">Mask Tint</span>
           </button>
         </div>
@@ -335,7 +335,7 @@ export function LayersPanel(props: LayersPanelProps) {
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] px-0.5">
           Artwork in Editing &amp; Export
         </span>
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#0D0E11] border border-[#232730]">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[var(--bg-canvas)] border border-[#232730]">
           {[
             { id: 'cleaned-typeset' as const, label: 'Cleaned + Type' },
             { id: 'cleaned-only' as const, label: 'Cleaned Only' },
@@ -351,8 +351,8 @@ export function LayersPanel(props: LayersPanelProps) {
                 onClick={() => setPipelineTarget(opt.id)}
                 className={`min-h-[28px] px-1.5 py-1 rounded text-[10px] font-medium transition-colors duration-150 ${
                   active
-                    ? 'bg-[#EF4444] text-white shadow-sm'
-                    : 'text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#14161B]'
+                    ? 'bg-[var(--accent)] text-white shadow-sm'
+                    : 'text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[var(--bg-surface)]'
                 }`}
               >
                 {opt.label}

@@ -386,7 +386,7 @@ export function ManualBridgeModal({
           </div>
         </header>
 
-        {/* Tab Switcher (Export | Import — Neutral active #1C1F26, NOT red) */}
+        {/* Tab Switcher (Export | Import — Neutral active --bg-elevated, NOT accented) */}
         <div className="hf-mb-tabs-wrap">
           <div className="hf-mb-tabs" role="tablist" aria-label="Mode Manual Bridge">
             <button
@@ -514,7 +514,7 @@ export function ManualBridgeModal({
                 </button>
               </div>
 
-              {/* Row 4: Preview .txt Box (200px, #0D0E11, internal scroll) */}
+              {/* Row 4: Preview .txt Box (200px, --bg-canvas, internal scroll) */}
               <div className="hf-mb-preview-box" aria-label="Pratinjau teks ekspor">
                 <div className="hf-mb-preview-scroll">
                   <div className="hf-mb-preview-instruction">
@@ -618,7 +618,7 @@ export function ManualBridgeModal({
                 </div>
               )}
 
-              {/* Textarea + Load .txt trigger (160px, #0D0E11, white 30% focus ring) */}
+              {/* Textarea + Load .txt trigger (160px, --bg-canvas, --accent-text 2px focus ring) */}
               <div className="hf-mb-textarea-wrap">
                 {!importText && (
                   <span className="hf-mb-paste-cue" aria-hidden="true">

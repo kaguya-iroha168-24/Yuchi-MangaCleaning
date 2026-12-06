@@ -31,7 +31,7 @@ const BADGE_CLASSES: Record<AtelierBadgeTone, string> = {
   emerald: 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30',
   sky: 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30',
   amber: 'bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30',
-  rose: 'bg-[#E11D48]/15 text-[#FB7185] border border-[#E11D48]/30',
+  rose: 'bg-[var(--status-error-bg)] text-[var(--status-error)] border border-[rgba(229,132,138,0.3)]',
   neutral: 'bg-[#232730] text-[#9BA1AE] border border-[#2F3542]',
 };
 
@@ -196,7 +196,7 @@ export function AtelierSelect({
           }
         }}
         className={`min-h-0 h-8 w-full px-2.5 rounded-md bg-[#161920] hover:bg-[#1A1E27] border ${
-          open ? 'border-[#E11D48]' : 'border-[#262B36] hover:border-[#363D4E]'
+          open ? 'border-[var(--accent)]' : 'border-[var(--border-ctrl)] hover:border-[var(--border-strong)]'
         } text-xs text-[#F3F4F6] flex items-center justify-between gap-2 transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${triggerClassName}`}
       >
         <span className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
@@ -213,7 +213,7 @@ export function AtelierSelect({
         </span>
         <ChevronDown
           size={13}
-          className={`flex-none text-[#8A909E] transition-transform duration-150 ${open ? 'rotate-180 text-[#E11D48]' : ''}`}
+          className={`flex-none text-[var(--text-secondary)] transition-transform duration-150 ${open ? 'rotate-180 text-[var(--accent-text)]' : ''}`}
         />
       </button>
 
@@ -255,10 +255,10 @@ export function AtelierSelect({
                   }}
                   className={`min-h-0 w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 border-t-0 border-r-0 border-b-0 border-l-2 border-solid transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                     selected
-                      ? 'bg-[#E11D48]/15 text-white border-[#E11D48]'
+                      ? 'bg-[var(--accent-selection)] text-[var(--text-primary)] border-[var(--accent)]'
                       : highlighted
-                        ? 'bg-[#1D222D] text-[#F3F4F6] border-[#E11D48]/60'
-                        : 'bg-transparent text-[#D0D5DD] border-transparent hover:bg-[#1B1F29]'
+                        ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--accent-text)]'
+                        : 'bg-transparent text-[var(--text-secondary)] border-transparent hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <span className="flex items-center gap-2 min-w-0 flex-1">
@@ -277,7 +277,7 @@ export function AtelierSelect({
                         {opt.badge}
                       </span>
                     )}
-                    {selected && <Check size={12} className="text-[#E11D48]" />}
+                    {selected && <Check size={12} className="text-[var(--accent-text)]" />}
                   </span>
                 </button>
               );

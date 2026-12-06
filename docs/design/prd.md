@@ -21,7 +21,7 @@
 ## 2. Tujuan & Non-Tujuan
 
 **Tujuan**
-1. Satu aksi utama yang jelas: **Buka manga** (Vermilion, satu-satunya di layar).
+1. Satu aksi utama yang jelas: **Buka manga** (Calm Blue #2F6BEA, satu-satunya di layar).
 2. Pengguna yang punya sesi aktif bisa **lanjut dalam 1 klik** (`Enter`).
 3. Rak proyek terisi rapi pada 1–N proyek, punya empty state yang berguna.
 4. Seluruh layar muat di 1280×800 tanpa scroll untuk ≤ 8 proyek.
@@ -54,28 +54,28 @@
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.1 Top bar (48px, `#0D0E11`)
+### 3.1 Top bar (48px, `#14171C`)
 - Kiri: logo + `Yuchi`. **Hapus** chip engine (pindah ke status bar → selesai P3).
 - Tengah: tombol pencarian 360px membuka `CommandPalette` (`cmdk`), chip `Ctrl K` mono.
 - Kanan: ikon `Settings` (ghost 32px). **Hapus** tombol merah `Open Manga` dari top bar (pindah ke dropzone → P1).
 
-### 3.2 Sidebar (200px, `#14161B`)
+### 3.2 Sidebar (200px, `#1A1D24`)
 - Grup kerja: `Beranda` (`Home`), `Semua bab` (`BookOpen`) + jumlah mono kanan.
-- Divider, grup sumber daya (teks `#9C9FA9`): `Font komik` (`Type`), `Model AI` (`Cpu`) — membuka `PreferencesDialog` di section terkait, bukan halaman baru.
+- Divider, grup sumber daya (teks `#A3A9B6`): `Font komik` (`Type`), `Model AI` (`Cpu`) — membuka `PreferencesDialog` di section terkait, bukan halaman baru.
 - **Hapus** kartu `Local Engine` dari bawah sidebar.
-- Item aktif: bg `#1C1F26` + teks `#F4F3EE`; hover bg `rgba(255,255,255,0.04)`.
+- Item aktif: bg `#222630` + teks `#E8EAEE`; hover bg `rgba(255,255,255,0.04)`.
 
 ### 3.3 Section A — Lanjutkan (kondisional)
 - Tampil hanya bila `currentProject || state.chapter` ada.
-- Panel `#14161B`, radius 12, tinggi 88px: thumbnail 56×72 (`activePreviewUrl`), judul 14px semibold, `Hal 7/11` mono 12px, bar progres 3 tahap (Clean / Translate / Typeset) dari `activeStageSummary`, tombol secondary `Lanjutkan` + chip `Enter`.
+- Panel `#1A1D24`, radius 12, tinggi 88px: thumbnail 56×72 (`activePreviewUrl`), judul 14px semibold, `Hal 7/11` mono 12px, bar progres 3 tahap (Clean / Translate / Typeset) dari `activeStageSummary`, tombol secondary `Lanjutkan` + chip `Enter`.
 - Keyboard: `Enter` di Home memanggil `onResumeSession` (bila section tampil).
 
 ### 3.4 Section B — Mulai baru (dropzone)
 - Menggantikan hero + 4 kotak tahap (**hapus** kotak 01–04 → P2) dan Quick Dropzone kanan.
 - Lebar penuh, tinggi 120px, border `1px dashed rgba(255,255,255,0.12)`, radius 12.
 - Kiri: ikon `FolderUp` 20px + judul `Seret folder, arsip, atau proyek ke sini` (14px) + baris format mono 11px `PNG JPG WEBP CBZ PDF .mangaclean` (dipisah spasi, tanpa titik tengah).
-- Kanan: **primer Vermilion** `Buka manga` (`onOpenProject`, chip `Ctrl O`) + secondary `Buka folder` (`onOpenFolder`).
-- Drag-over: border solid `rgba(255,255,255,0.30)` + bg `#1C1F26`, teks berubah `Lepaskan untuk membuka`. Tanpa glow.
+- Kanan: **primer Calm Blue** `Buka manga` (`onOpenProject`, chip `Ctrl O`) + secondary `Buka folder` (`onOpenFolder`).
+- Drag-over: border solid `rgba(255,255,255,0.30)` + bg `#222630`, teks berubah `Lepaskan untuk membuka`. Tanpa glow.
 
 ### 3.5 Section C — Rak studio
 - Header: judul `Rak studio` 13px medium + hitungan mono; kanan `HfSegmented` (Semua / Berjalan / Selesai) + toggle tampilan grid/daftar.
@@ -87,7 +87,7 @@
 - **Empty state** (0 proyek): ikon `LayoutGrid` + "Belum ada proyek. Buka manga pertama untuk mulai." Tanpa ilustrasi palsu.
 - Mode `Semua bab` (sidebar) = rak tanpa batas 8 + pencarian lokal di header.
 
-### 3.6 Status bar (24px, `#0D0E11`)
+### 3.6 Status bar (24px, `#14171C`)
 - Kiri: ikon status + `RTX 4050` + `LaMa ONNX` + `0,8/6 GB` (mono, dipisah gap 12px). Offline: ikon `WifiOff` merah muda + `Engine offline` + tautan `Coba lagi`.
 - Kanan: chip pintasan `Ctrl O Buka`, `Ctrl K Perintah`, `Ctrl , Pengaturan`.
 
@@ -112,7 +112,7 @@
 
 - Dropzone: `role="button"`, `tabIndex=0`, `Enter/Space` = `onOpenProject`, `aria-describedby` format.
 - Kartu rak: `<button>` dengan `aria-label="Buka Vol 1 Ch 6 – Rain, 11 halaman"`; menu `…` punya label.
-- Kontras teks ≥ 4.5:1 (`#9C9FA9` di `#0D0E11` lolos); verifikasi dengan `axe-core`.
+- Kontras teks ≥ 4.5:1 (`#A3A9B6` di `#14171C` lolos); verifikasi dengan `axe-core`.
 - Status engine diumumkan via `aria-live="polite"` saat berubah.
 
 ## 7. Rencana Implementasi (file)
@@ -124,7 +124,7 @@
 | 3 | `src/design/hyperflow.css` | Kelas `.hf-home-*` baru; hapus kelas hero/step lama yang tak terpakai. |
 | 4 | `src/utils/recentProjectsStorage.ts` | Tambah `restoreRecentProject(project)` untuk undo toast (tanpa ubah format storage). |
 | 5 | `src/App.tsx` | Daftarkan pintasan `Enter`/`Ctrl Shift O` di Home; pasang `<Toaster />` `sonner` bila belum ada. |
-| 6 | `tests/` | Playwright: buka Home, cek 1 tombol Vermilion, resume via Enter, filter rak, hapus+undo, axe tanpa pelanggaran serius. |
+| 6 | `tests/` | Playwright: buka Home, cek 1 tombol Calm Blue (--accent), resume via Enter, filter rak, hapus+undo, axe tanpa pelanggaran serius. |
 
 Dependensi baru (bila belum ada): `@radix-ui/react-dropdown-menu`, `sonner`, `motion`. `cmdk`/`lucide-react` sudah dipakai.
 

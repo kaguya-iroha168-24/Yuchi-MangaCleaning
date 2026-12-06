@@ -2867,7 +2867,7 @@ export default function App() {
     {activeView === 'workspace' && workspaceDropZone && (
       <div className="workspace-drop-overlay" role="status" aria-live="polite">
         <div className="workspace-drop-card">
-          <Upload size={26} style={{ color: 'var(--accent-vermilion)' }} aria-hidden="true" />
+          <Upload size={26} style={{ color: 'var(--accent)' }} aria-hidden="true" />
           <strong>
             {workspaceDropZone === 'pagestrip'
               ? 'Tambah ke Chapter Aktif (Page Strip)'

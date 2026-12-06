@@ -2,14 +2,14 @@
 
 > **Cakupan:** Desain lengkap fitur **Manual Bridge (.txt)** pada layar **Translate & Typeset** (`06` – `06d` + `Components / Manual Bridge Kit` di FigCraft `Yuchi_HyperFlow_UI`, Page 1 `'Yuchi Hyper-Flow — UI/UX System'`).
 > **Tujuan:** Memungkinkan penerjemahan manga lewat LLM web eksternal (Gemini / ChatGPT / Claude web) dengan ekspor `.txt` berformat tag `[P01-B01]` dan impor kembali ke kanvas dengan validasi otomatis, opsi timpa, dan dukungan Undo non-destruktif.
-> **Basis Visual:** Identik dengan sistem **Yuchi Hyper-Flow v2.0** di `YuchiDesain.md` & `Yuchi-SettingUI.md` (3 permukaan flat `#0D0E11` / `#14161B` / `#1C1F26`, ikon `lucide-react` stroke `1.5px`, font `Inter` / `JetBrains Mono`, radius `8px` kontrol / `12px` panel, minimum teks `11px`, nol gradasi, nol glow, nol emoji).
+> **Basis Visual:** Identik dengan sistem **Yuchi Hyper-Flow v2.0** di `YuchiDesain.md` & `Yuchi-SettingUI.md` (3 permukaan flat `#14171C` / `#1A1D24` / `#222630`, ikon `lucide-react` stroke `1.5px`, font `Inter` / `JetBrains Mono`, radius `8px` kontrol / `12px` panel, minimum teks `11px`, nol gradasi, nol glow, nol emoji).
 
 ---
 
 ## 0. Prinsip Inti Manual Bridge (.txt)
 
 1. **Satu Tombol Sekunder di Inspector, Nol Scroll Tambahan.** Akses fitur diletakkan di bagian bawah tab **Translate** pada Inspector layar 03 sebagai tombol secondary lebar penuh (`Manual Bridge (.txt)`), bukan CTA merah, dan tidak menambah tinggi/scroll Inspector.
-2. **Satu Modal Dua Mode (`Export` & `Import`).** Klik tombol membuka modal `560px` (tinggi adaptif maks `640px`, backdrop gelap ±70%, `Esc` menutup) dengan segmented control dua tab di bawah header. Tab aktif netral (`#1C1F26`), bukan merah.
+2. **Satu Modal Dua Mode (`Export` & `Import`).** Klik tombol membuka modal `560px` (tinggi adaptif maks `640px`, backdrop gelap ±70%, `Esc` menutup) dengan segmented control dua tab di bawah header. Tab aktif netral (`#222630`), bukan merah.
 3. **Satu CTA Vermilion (`#E5484D`) per State.**
    - Tab **Export**: `Salin ke Clipboard` (berubah sementara menjadi ceklis + `Tersalin` selama 2 detik; nonaktif saat OCR belum selesai).
    - Tab **Import**: `Terapkan ke Halaman` (menampilkan jumlah target, mis. `Terapkan ke 12 bubble`; nonaktif saat input kosong atau belum ada baris valid).
@@ -23,23 +23,23 @@
 ```css
 :root {
   /* 3-Level Flat Surfaces */
-  --mb-bg-input:        #0D0E11; /* Kotak pratinjau .txt, textarea import, segmented well */
-  --mb-bg-modal:        #14161B; /* Permukaan modal, header & footer, kartu status */
-  --mb-bg-control:      #1C1F26; /* Tombol secondary, tab aktif, chip meta netral */
+  --mb-bg-input:        #14171C; /* Kotak pratinjau .txt, textarea import, segmented well */
+  --mb-bg-modal:        #1A1D24; /* Permukaan modal, header & footer, kartu status */
+  --mb-bg-control:      #222630; /* Tombol secondary, tab aktif, chip meta netral */
 
   /* Borders & Focus */
   --mb-border:          rgba(255, 255, 255, 0.08); /* Divider header/footer & blok instruksi */
   --mb-border-ctrl:     rgba(255, 255, 255, 0.12); /* Border tombol, textarea, preview box */
   --mb-border-modal:    rgba(255, 255, 255, 0.18); /* Border luar modal & toast */
-  --mb-focus-ring:      rgba(255, 255, 255, 0.30); /* Fokus textarea (bukan merah) */
+  --mb-focus-ring:      #7FAEFF; /* Fokus textarea (bukan merah) */
 
   /* Typography */
-  --mb-text-primary:    #F4F3EE; /* Judul, teks bubble, label aktif */
-  --mb-text-secondary:  #9C9FA9; /* Subjudul, tag [P01-B01], deskripsi */
-  --mb-text-muted:      #6E7280; /* Placeholder, koordinat (x,y) redup, meta token */
+  --mb-text-primary:    #E8EAEE; /* Judul, teks bubble, label aktif */
+  --mb-text-secondary:  #A3A9B6; /* Subjudul, tag [P01-B01], deskripsi */
+  --mb-text-muted:      #838A99; /* Placeholder, koordinat (x,y) redup, meta token */
 
   /* Accent & 3 Muted Semantic Statuses */
-  --mb-cta:             #E5484D; /* HANYA 1 CTA primer per state */
+  --mb-cta:             #2F6BEA; /* HANYA 1 CTA primer per state */
   --mb-ok:              #3FA66B; /* OCR siap / Semua cocok / Terapkan selesai */
   --mb-ok-bg:           rgba(63, 166, 107, 0.10);
   --mb-warn:            #D4A74A; /* Validasi sebagian (mismatch/duplikat/kosong) */
@@ -49,7 +49,7 @@
 
   /* Neutral Controls */
   --mb-toggle-on:       #E4E5E9; /* Toggle ON netral (putih/abu, BUKAN merah) */
-  --mb-toggle-on-knob:  #0D0E11;
+  --mb-toggle-on-knob:  #14171C;
   --mb-progress-track:  rgba(255, 255, 255, 0.08);
   --mb-progress-fill:   #C9CDD6;
 
@@ -89,16 +89,16 @@ Semua frame berada di **Page 1 (`Yuchi Hyper-Flow — UI/UX System`)** tepat di 
 
 ### A. Titik Akses di Inspector Translate (`06`)
 - **Lokasi:** Bagian bawah Inspector kanan pada tab **Translate** (layar 03), di bawah blok kontrol terjemahan utama.
-- **Komponen:** Tombol secondary lebar penuh (`width: 100%`, `height: 36px`, background `#1C1F26`, border `1px rgba(255,255,255,0.12)`, radius `8px`).
-- **Konten:** Ikon `file-text` (`15px`, `#9C9FA9`) di kiri, label `Manual Bridge (.txt)` (`12px`, `#F4F3EE`, medium), dan ikon `chevron-right` (`14px`, `#6E7280`) di kanan.
+- **Komponen:** Tombol secondary lebar penuh (`width: 100%`, `height: 36px`, background `#222630`, border `1px rgba(255,255,255,0.12)`, radius `8px`).
+- **Konten:** Ikon `file-text` (`15px`, `#A3A9B6`) di kiri, label `Manual Bridge (.txt)` (`12px`, `#E8EAEE`, medium), dan ikon `chevron-right` (`14px`, `#838A99`) di kanan.
 - **Aturan:** Bukan CTA merah; tidak menambah tinggi panel atau memicu scrollbar pada Inspector.
 
 ### B. Struktur Modal Umum (`06b` – `06c-4`)
 - **Dimensi:** Lebar tetap `560px`, tinggi mengikuti konten hingga maksimal `640px`, terpusat di atas backdrop gelap `rgba(0,0,0,0.70)`.
 - **Header (sticky):**
-  - Kiri: judul `Manual Bridge` (`15px` semibold) + subjudul `Terjemahkan lewat LLM web, lalu tempel hasilnya` (`12px` `#9C9FA9`).
+  - Kiri: judul `Manual Bridge` (`15px` semibold) + subjudul `Terjemahkan lewat LLM web, lalu tempel hasilnya` (`12px` `#A3A9B6`).
   - Kanan: chip shortcut `Esc` + tombol ikon tutup (`X`).
-- **Switcher Tab:** Segmented control dua segmen lebar penuh (`Export` | `Import`) di dalam well `#0D0E11`. Tab aktif memakai `#1C1F26` + teks `#F4F3EE`.
+- **Switcher Tab:** Segmented control dua segmen lebar penuh (`Export` | `Import`) di dalam well `#14171C`. Tab aktif memakai `#222630` + teks `#E8EAEE`.
 
 ### C. Tab Export (`06b`, `06b-2`, `06b-3`)
 1. **Baris Scope:**
@@ -106,22 +106,22 @@ Semua frame berada di **Page 1 (`Yuchi Hyper-Flow — UI/UX System`)** tepat di 
    - Kanan: chip meta netral dalam font `JetBrains Mono` (`Page 07 · 14 bubble` atau `11 halaman · 148 bubble`).
 2. **Baris Status OCR (1 baris ringkas, 3 state):**
    - **Siap (`06b`, `06b-3`):** Ikon ceklis hijau muted (`#3FA66B`) + `Semua bubble sudah punya teks OCR`.
-   - **Ada yang belum:** Ikon info (`#9C9FA9`) + `6 bubble belum di-OCR. OCR lokal akan dijalankan otomatis (Manga OCR)`.
+   - **Ada yang belum:** Ikon info (`#A3A9B6`) + `6 bubble belum di-OCR. OCR lokal akan dijalankan otomatis (Manga OCR)`.
    - **Sedang berjalan (`06b-2`):** Progress bar tipis `3px` + teks mono `OCR 4/6 · Manga OCR` + tombol `Batal` (ghost).
 3. **Baris Opsi Posisi Piksel:**
-   - Kiri: label `Sertakan posisi piksel (x,y)` + deskripsi `11px` `#6E7280`: `Menambah token. Diabaikan otomatis saat import`.
-   - Kanan: toggle netral (default `OFF`; saat `ON` berwarna `#E4E5E9` dengan knob `#0D0E11`, bukan merah).
-4. **Kotak Pratinjau `.txt` (scroll internal, tinggi `200px`, `#0D0E11`):**
+   - Kiri: label `Sertakan posisi piksel (x,y)` + deskripsi `11px` `#838A99`: `Menambah token. Diabaikan otomatis saat import`.
+   - Kanan: toggle netral (default `OFF`; saat `ON` berwarna `#E4E5E9` dengan knob `#14171C`, bukan merah).
+4. **Kotak Pratinjau `.txt` (scroll internal, tinggi `200px`, `#14171C`):**
    - **Blok Instruksi:** Header terkelompok dengan label kecil `Instruksi · Natural Santai` (mengikuti preset prompt aktif) + aturan agar LLM tidak mengubah tag ID `[Pxx-Bxx]`.
-   - **Daftar Baris:** Format `[P01-B01] teks` dalam `JetBrains Mono 12px` — tag berwarna abu terang (`#9C9FA9`), teks sumber berwarna `#F4F3EE`. Jika toggle posisi `ON` (`06b-3`), tampilkan `(x:123, y:456)` dengan warna `#6E7280` setelah tag.
+   - **Daftar Baris:** Format `[P01-B01] teks` dalam `JetBrains Mono 12px` — tag berwarna abu terang (`#A3A9B6`), teks sumber berwarna `#E8EAEE`. Jika toggle posisi `ON` (`06b-3`), tampilkan `(x:123, y:456)` dengan warna `#838A99` setelah tag.
    - **Penghitung Sudut Bawah:** `14 bubble · ±420 token` atau `148 baris · ±4,2k token` (`11px` mono).
 5. **Footer Export:**
-   - Kiri: teks bantu `11px` `#6E7280`: `Tempel ke Gemini web, lalu kembali ke tab Import`.
-   - Kanan: tombol secondary `Simpan .txt` (ikon `download`) + tombol primer Vermilion `Salin ke Clipboard` (ikon `copy`). Saat OCR berjalan (`06b-2`), kedua tombol ekspor dinonaktifkan dengan tooltip penjelasan. Setelah disalin, tombol primer berubah menjadi ceklis + `Tersalin` selama `2s`.
+   - Kiri: teks bantu `11px` `#838A99`: `Tempel ke Gemini web, lalu kembali ke tab Import`.
+   - Kanan: tombol secondary `Simpan .txt` (ikon `download`) + tombol primer Calm Blue `Salin ke Clipboard` (ikon `copy`). Saat OCR berjalan (`06b-2`), kedua tombol ekspor dinonaktifkan dengan tooltip penjelasan. Setelah disalin, tombol primer berubah menjadi ceklis + `Tersalin` selama `2s`.
 
 ### D. Tab Import (`06c`, `06c-2`, `06c-3`, `06c-4`)
 1. **Input Dua Cara (Textarea + File `.txt`):**
-   - Textarea besar (tinggi `160px`, `#0D0E11`, `JetBrains Mono 12px`) dengan placeholder `Tempel jawaban dari LLM di sini` + ikon `clipboard-paste`.
+   - Textarea besar (tinggi `160px`, `#14171C`, `JetBrains Mono 12px`) dengan placeholder `Tempel jawaban dari LLM di sini` + ikon `clipboard-paste`.
    - Di sudut kanan atas/bawah area input: tombol ghost `atau muat file .txt`.
    - Bila file dimuat (`06c-2`), tampilkan chip nama file + ukuran (mis. `ch12_translated.txt · 4,8 KB`) beserta tombol hapus (`X`).
 2. **Validasi Otomatis (muncul seketika saat ada teks, tanpa tombol ekstra):**
@@ -133,7 +133,7 @@ Semua frame berada di **Page 1 (`Yuchi Hyper-Flow — UI/UX System`)** tepat di 
    - Satu baris toggle `Timpa bubble yang sudah diterjemahkan` (default `OFF`, toggle ON netral `#E4E5E9`). Saat `OFF`, bubble yang sudah memiliki terjemahan dilewati dan tidak tertimpa.
 4. **Footer Import:**
    - Kiri: info scope aktif atau jumlah yang akan dilewati (mis. `2 bubble sudah terisi akan dilewati` saat toggle timpa `OFF`).
-   - Kanan: tombol `Batal` (ghost) + tombol primer Vermilion `Terapkan ke N bubble` (nonaktif pada state kosong `06c`).
+   - Kanan: tombol `Batal` (ghost) + tombol primer Calm Blue `Terapkan ke N bubble` (nonaktif pada state kosong `06c`).
 
 ### E. State Pasca-Terapkan & Undo (`06d`)
 - Modal menutup otomatis setelah tombol `Terapkan` diklik.
@@ -155,7 +155,7 @@ Seluruh 9 artboard (`06`–`06d`) me-reuse 21 Main Components dari `Components /
 
 ## 5. Daftar Periksa Kepatuhan Desain
 
-- [x] Permukaan flat `#0D0E11` / `#14161B` / `#1C1F26` dengan border `1px` opacity rendah
+- [x] Permukaan flat `#14171C` / `#1A1D24` / `#222630` dengan border `1px` opacity rendah
 - [x] `Inter` untuk UI & `JetBrains Mono` khusus tag `[P01-B01]`, koordinat `(x,y)`, token, dan metrik
 - [x] Radius `8px` pada kontrol dan `12px` pada panel/modal/toast, grid `4/8px`
 - [x] Ikon `Lucide` stroke `1.5px`, nol emoji, nol glow, nol gradasi, nol outline hijau

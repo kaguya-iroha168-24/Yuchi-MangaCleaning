@@ -303,15 +303,15 @@
   justify-content: space-between;
   gap: 4px;
   padding: 4px 6px;
-  background: rgba(225, 29, 72, 0.12);
-  border-bottom: 1px solid rgba(225, 29, 72, 0.35);
+  background: var(--accent-selection);
+  border-bottom: 1px solid rgba(47, 107, 234, 0.35);
   flex: none;
 }
 
 .chapter-selection-count {
   font-size: 10px;
   font-weight: 700;
-  color: #FDA4AF;
+  color: var(--accent-text);
   white-space: nowrap;
 }
 
@@ -395,8 +395,8 @@
 }
 
 .chapter-page.is-selected {
-  border-color: rgba(225, 29, 72, 0.65);
-  background: rgba(225, 29, 72, 0.14);
+  border-color: rgba(47, 107, 234, 0.65);
+  background: var(--accent-selection);
 }
 
 .chapter-page.is-dragging {
@@ -411,8 +411,7 @@
   right: 4px;
   height: 2px;
   border-radius: 9999px;
-  background: #E11D48;
-  box-shadow: 0 0 6px rgba(225, 29, 72, 0.75);
+  background: var(--accent);
   pointer-events: none;
   z-index: 5;
 }
@@ -444,8 +443,8 @@
   width: 14px;
   height: 14px;
   border-radius: 3px;
-  background: #E11D48;
-  color: #FFFFFF;
+  background: var(--accent);
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);

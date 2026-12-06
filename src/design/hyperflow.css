@@ -1,6 +1,6 @@
 /* ==========================================================================
    Yuchi Hyper-Flow v2.0 — Sumi Dark × Vermilion Ink
-   Strict 3-Level Flat Surfaces (#0D0E11 / #14161B / #1C1F26)
+   Strict 3-Level Flat Surfaces (#14171C / #1A1D24 / #222630)
    Zero gradients · Zero colored glows · 1 Vermilion CTA per screen · >=11px
    ========================================================================== */
 
@@ -70,15 +70,15 @@ body {
 .hf-btn-primary {
   height: 36px;
   min-height: 36px;
-  background: var(--accent-vermilion);
-  border: 1px solid var(--accent-vermilion);
-  color: #FFFFFF;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
 .hf-btn-primary:hover:not(:disabled) {
-  background: var(--accent-vermilion-hi);
-  border-color: var(--accent-vermilion-hi);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .hf-btn-secondary {
@@ -167,7 +167,7 @@ body {
   bottom: 0;
   height: 1.5px;
   border-radius: 999px;
-  background: var(--accent-vermilion);
+  background: var(--accent-text);
 }
 
 .hf-segmented-label {
@@ -580,7 +580,7 @@ body {
   margin: 0;
 }
 
-/* ---------- Top Bar (48px, Flat #14161B) ---------- */
+/* ---------- Top Bar (48px, Flat --bg-surface) ---------- */
 .studio-header.hf-topbar {
   height: var(--topbar-height) !important;
   min-height: var(--topbar-height) !important;
@@ -746,7 +746,7 @@ body {
   box-sizing: border-box;
 }
 
-/* ---------- Left Page Rail (192px default, resizable 176–240px, Flat #14161B, radius 12px) ---------- */
+/* ---------- Left Page Rail (192px default, resizable 176–240px, Flat --bg-surface, radius 12px) ---------- */
 .left-dock-container.hf-left-dock {
   position: relative;
   display: flex;
@@ -884,7 +884,7 @@ body {
   right: 8px;
   height: 2px;
   border-radius: 999px;
-  background: var(--accent-vermilion);
+  background: var(--accent);
   pointer-events: none;
   z-index: 5;
 }
@@ -1297,9 +1297,9 @@ body {
 .candidate-region-box.is-selected,
 .source-detection-box.is-selected,
 .text-region-box.is-selected {
-  border: 1.5px solid var(--accent-vermilion-70) !important;
+  border: 1.5px solid var(--accent) !important;
   box-shadow: none !important;
-  background: rgba(229, 72, 77, 0.05) !important;
+  background: var(--accent-selection) !important;
 }
 
 .candidate-number,
@@ -1317,12 +1317,12 @@ body {
 
 .is-selected > .candidate-number,
 .is-selected > .source-detection-number {
-  border: 1.5px solid var(--accent-vermilion) !important;
+  border: 1.5px solid var(--accent) !important;
   background: var(--bg-panel) !important;
   color: var(--text-primary) !important;
 }
 
-/* ---------- On-Canvas Quick-Edit HUD (416px, #14161B, radius 12px) ---------- */
+/* ---------- On-Canvas Quick-Edit HUD (416px, --bg-surface, radius 12px) ---------- */
 .hf-oncanvas-hud {
   position: absolute;
   right: 20px;
@@ -1362,7 +1362,7 @@ body {
   padding: 0 7px;
   border-radius: 6px;
   background: var(--bg-control);
-  border: 1.5px solid var(--accent-vermilion);
+  border: 1.5px solid var(--accent);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -1396,7 +1396,7 @@ body {
 
 .hf-hud-textarea:focus {
   outline: none;
-  border-color: var(--accent-vermilion);
+  border-color: var(--accent-text);
 }
 
 .hf-hud-actions {
@@ -1412,7 +1412,7 @@ body {
   gap: 6px;
 }
 
-/* ---------- Right Floating Inspector (304px, #14161B, radius 12px) ---------- */
+/* ---------- Right Floating Inspector (304px, --bg-surface, radius 12px) ---------- */
 .right-dock-container.hf-inspector-dock {
   width: var(--inspector-width) !important;
   min-width: 288px;
@@ -1809,7 +1809,7 @@ body {
   bottom: 8px;
   width: 2px;
   border-radius: 999px;
-  background: var(--accent-vermilion);
+  background: var(--accent);
 }
 
 .hf-command-icon {
@@ -1843,7 +1843,7 @@ body {
   color: var(--text-muted);
 }
 
-/* ---------- Studio Home v3 (prd.md — Hyper-Flow v2.0 Sumi Dark × Vermilion) ---------- */
+/* ---------- Studio Home v3 (prd.md — Hyper-Flow v2.0 Graphite Night × Calm Blue) ---------- */
 .hf-home-root {
   height: 100vh;
   width: 100vw;
@@ -1864,7 +1864,7 @@ body {
   box-shadow: none;
 }
 
-/* 3.1 Top Bar (48px, #0D0E11) */
+/* 3.1 Top Bar (48px, --bg-canvas) */
 .hf-home-topbar {
   height: 48px;
   min-height: 48px;
@@ -1961,7 +1961,7 @@ body {
   color: var(--text-primary);
 }
 
-/* Body & 3.2 Sidebar (200px, #14161B) */
+/* Body & 3.2 Sidebar (200px, --bg-surface) */
 .hf-home-body {
   flex: 1;
   min-height: 0;
@@ -2764,7 +2764,7 @@ body {
 
 .hf-home-dropdown-item.is-danger[data-highlighted] {
   background: var(--status-error-bg);
-  color: var(--status-error);
+  color: var(--danger);
 }
 
 .hf-home-dropdown-sep {
@@ -2854,7 +2854,7 @@ body {
   gap: 8px;
 }
 
-/* 3.6 Status Bar (24px, #0D0E11) */
+/* 3.6 Status Bar (24px, --bg-canvas) */
 .hf-home-statusbar {
   height: 24px;
   min-height: 24px;
@@ -3013,7 +3013,7 @@ body {
   bottom: 0;
   height: 1.5px;
   border-radius: 999px;
-  background: var(--accent-vermilion);
+  background: var(--accent-text);
 }
 
 .hf-style-inline-pair {
@@ -3351,7 +3351,7 @@ body {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--accent-vermilion);
+  background: var(--accent);
   flex: none;
   animation: hf-progress-pulse 1.35s ease-in-out infinite;
 }
@@ -3402,8 +3402,8 @@ body {
   height: 24px;
   padding: 0 9px;
   border-radius: 999px;
-  background: var(--accent-vermilion-12);
-  border: 1px solid rgba(229, 72, 77, 0.30);
+  background: var(--accent-selection);
+  border: 1px solid rgba(47, 107, 234, 0.35);
   color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -3468,7 +3468,7 @@ body {
 }
 
 .hf-progress-step.is-active .hf-progress-step-dot {
-  background: var(--accent-vermilion);
+  background: var(--accent);
 }
 
 .hf-progress-step.is-done {
@@ -3506,7 +3506,7 @@ body {
   position: relative;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent-vermilion);
+  background: var(--accent);
   transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
 }
@@ -3643,8 +3643,9 @@ body {
 .hf-settings-dialog :is(button, input, textarea, select, a, [tabindex]):focus-visible,
 .hf-subdialog :is(button, input, textarea, select, a, [tabindex]):focus-visible,
 .hf-set-popover :is(button, input):focus-visible {
-  outline: none !important;
-  box-shadow: 0 0 0 1.5px var(--set-focus-ring);
+  outline: 2px solid var(--accent-text) !important;
+  outline-offset: 0;
+  box-shadow: none;
 }
 
 .hf-settings-dialog {
@@ -3750,7 +3751,7 @@ body {
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  color: #9C9FA9;
+  color: var(--text-secondary);
   background-color: transparent;
   text-decoration: none;
   white-space: nowrap;
@@ -3762,13 +3763,13 @@ body {
 }
 
 .hf-set-jump-chip:hover {
-  color: #F4F3EE;
+  color: var(--text-primary);
   background-color: rgba(255, 255, 255, 0.04);
 }
 
 .hf-set-jump-chip.is-active {
-  background-color: #1C1F26;
-  color: #F4F3EE;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -3814,7 +3815,7 @@ body {
 }
 
 @keyframes hf-set-title-flash {
-  0% { background-color: #1C1F26; }
+  0% { background-color: var(--bg-elevated); }
   100% { background-color: transparent; }
 }
 
@@ -3878,7 +3879,7 @@ body {
   min-width: 0;
 }
 
-/* Segmented Control (32px, #0D0E11 well, #1C1F26 active item) */
+/* Segmented Control (32px, --bg-canvas well, --bg-elevated active item) */
 .hf-set-segmented {
   height: var(--set-ctrl-h);
   min-height: var(--set-ctrl-h);
@@ -3931,7 +3932,7 @@ body {
   bottom: 0;
   height: 1.5px;
   border-radius: 1px;
-  background: var(--set-text-primary);
+  background: var(--accent-text);
 }
 
 .hf-set-seg-theme {
@@ -4114,14 +4115,14 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--set-text-secondary);
+  color: var(--accent-text);
   text-decoration: none;
   text-underline-offset: 3px;
   transition: opacity 140ms ease;
 }
 
 .hf-set-link:hover {
-  color: var(--set-text-primary);
+  color: var(--text-primary);
   text-decoration: underline;
 }
 
@@ -4151,7 +4152,7 @@ body {
 .hf-set-btn-primary {
   background: var(--set-cta);
   border: 1px solid var(--set-cta);
-  color: var(--set-bg-input);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -4207,9 +4208,9 @@ body {
 }
 
 .hf-set-kbd.on-primary {
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(13, 14, 17, 0.24);
-  color: var(--set-bg-input);
+  background: rgba(0, 0, 0, 0.22);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--on-accent);
 }
 
 .hf-set-btn-primary:disabled .hf-set-kbd.on-primary {
@@ -4360,7 +4361,7 @@ body {
 }
 
 .hf-set-popover-action.is-danger:hover:not(:disabled) {
-  color: var(--set-error);
+  color: var(--danger);
   background: var(--set-error-bg);
 }
 
@@ -4900,7 +4901,7 @@ body {
 
 .hf-set-adv-trigger:hover {
   border-color: var(--set-border-ctrl);
-  background: #101216;
+  background: var(--bg-hover);
 }
 
 .hf-set-adv-trigger-left {
@@ -5017,7 +5018,7 @@ body {
   white-space: nowrap;
 }
 
-/* Neutral Toggle Switch (#E4E5E9 track + #0D0E11 knob when ON) */
+/* Neutral Toggle Switch (#E4E5E9 track + --bg-canvas knob when ON) */
 .hf-set-toggle {
   position: relative;
   width: 36px;
@@ -5498,8 +5499,9 @@ body {
 
 .hf-mb-modal :is(button, input, textarea):focus-visible,
 .hf-mb-toast button:focus-visible {
-  outline: none !important;
-  box-shadow: 0 0 0 1.5px var(--mb-focus-ring);
+  outline: 2px solid var(--accent-text) !important;
+  outline-offset: 0;
+  box-shadow: none;
 }
 
 .hf-mb-modal {
@@ -5851,7 +5853,7 @@ body {
   transform: translateX(16px);
 }
 
-/* Preview .txt Box (200px, #0D0E11, internal scroll) */
+/* Preview .txt Box (200px, --bg-canvas, internal scroll) */
 .hf-mb-preview-box {
   height: var(--mb-preview-h);
   min-height: var(--mb-preview-h);
@@ -6264,7 +6266,7 @@ body {
 .hf-mb-btn-primary {
   background: var(--mb-cta);
   border: 1px solid var(--mb-cta);
-  color: #FFFFFF;
+  color: var(--on-accent);
   font-weight: 600;
 }
 

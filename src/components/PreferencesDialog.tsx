@@ -2876,7 +2876,7 @@ export function QuickExportDialog({
                 type="button"
                 disabled={busy}
                 onClick={() => onExport('png')}
-                className="h-9 rounded-md bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-50 text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 border-0 cursor-pointer"
+                className="h-9 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--on-accent)] text-[12px] font-semibold flex items-center justify-center gap-1.5 border-0 cursor-pointer"
               >
                 <Download size={14} /> Export .PNG
               </button>
