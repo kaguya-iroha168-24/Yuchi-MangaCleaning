@@ -23,7 +23,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { fetchSystemTelemetry, pickExportDirectory, type Api, type DetectionMode, type SystemTelemetry } from '../api';
+import { fetchSystemTelemetry, openExternalUrl, pickExportDirectory, type Api, type DetectionMode, type SystemTelemetry } from '../api';
 import { MangaCleanLogo } from './MangaCleanIcons';
 import { PromptEditorDialog } from './PromptEditorDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -1881,6 +1881,10 @@ export function PreferencesDialog(props: {
                   target="_blank"
                   rel="noreferrer"
                   className="hf-set-link"
+                  onClick={event => {
+                    event.preventDefault();
+                    void openExternalUrl(PROVIDER_KEY_URLS[activeProvider]);
+                  }}
                 >
                   <span>Dapatkan key</span>
                   <ExternalLink size={12} strokeWidth={1.5} aria-hidden="true" />

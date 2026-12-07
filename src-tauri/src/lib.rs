@@ -627,6 +627,42 @@ async fn open_exported_file(path: String, prefer_krita: bool) -> Result<bool, St
     }
 }
 
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<bool, String> {
+    let parsed = tauri::Url::parse(url.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Only https URLs are allowed.".into());
+    }
+    let clean = parsed.to_string();
+    #[cfg(windows)] {
+        tauri::async_runtime::spawn_blocking(move || {
+            #[link(name = "shell32")]
+            extern "system" {
+                fn ShellExecuteW(
+                    hwnd: isize,
+                    op: *const u16,
+                    file: *const u16,
+                    params: *const u16,
+                    dir: *const u16,
+                    show_cmd: i32,
+                ) -> isize;
+            }
+            let op_w: Vec<u16> = "open\0".encode_utf16().collect();
+            let url_w: Vec<u16> = format!("{clean}\0").encode_utf16().collect();
+            let rc = unsafe {
+                ShellExecuteW(0, op_w.as_ptr(), url_w.as_ptr(), std::ptr::null(), std::ptr::null(), 1)
+            };
+            Ok(rc > 32)
+        })
+        .await
+        .map_err(|e| format!("Open URL failed: {e}"))?
+    }
+    #[cfg(not(windows))] {
+        let _ = clean;
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::frontend_origin;
@@ -1001,7 +1037,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![bootstrap, get_system_telemetry, reveal_path, pick_export_directory, open_exported_file])
+        .invoke_handler(tauri::generate_handler![bootstrap, get_system_telemetry, reveal_path, pick_export_directory, open_exported_file, open_external_url])
         .build(tauri::generate_context!())
         .expect("Failed to build Yuchi Labs Tauri")
         .run(|app, event| {

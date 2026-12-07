@@ -20,6 +20,7 @@ const apiStubs = {
     engines: { backend: 'ready', yolo: 'ready', ogkalu: 'ready', inpainter: 'ready' },
   }),
   pickExportDirectory: async () => null,
+  openExternalUrl: async () => true,
 };
 
 const sharedContext = vm.createContext({

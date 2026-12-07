@@ -393,3 +393,17 @@ export async function pickExportDirectory(initialDir?: string): Promise<string |
   }
   return null;
 }
+
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      return await invoke<boolean>('open_external_url', { url });
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    return window.open(url, '_blank', 'noopener,noreferrer') !== null;
+  }
+  return false;
+}
