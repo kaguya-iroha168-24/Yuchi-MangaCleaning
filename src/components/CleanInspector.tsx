@@ -27,6 +27,7 @@ export function CleanInspector({
   onHealEngineMode,
   canScan,
   scanBusy,
+  scopeAll = false,
   onAutoCleanPage,
   hasManualStrokes,
   onApplyStrokes,
@@ -64,6 +65,7 @@ export function CleanInspector({
   onHealEngineMode: (mode: 'auto' | 'local' | 'ai') => void;
   canScan: boolean;
   scanBusy: boolean;
+  scopeAll?: boolean;
   onAutoCleanPage: () => void;
   hasManualStrokes: boolean;
   onApplyStrokes: () => void;
@@ -186,10 +188,10 @@ export function CleanInspector({
             onClick={onAutoCleanPage}
             shortcut="D"
             style={{ width: '100%' }}
-            title="Detect and clean bubbles on page (D)"
+            title={scopeAll ? 'Detect and clean bubbles on all pages (D)' : 'Detect and clean bubbles on page (D)'}
           >
             <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>{scanBusy ? 'Cleaning Page…' : 'Auto-Clean Page'}</span>
+            <span>{scanBusy ? (scopeAll ? 'Cleaning All Pages…' : 'Cleaning Page…') : (scopeAll ? 'Auto-Clean All Pages' : 'Auto-Clean Page')}</span>
           </HfButton>
         )}
       </div>

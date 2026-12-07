@@ -625,7 +625,7 @@ export default function App() {
       if (shortcut === 'toggle-left' && document) setLeftCollapsed(v => !v);
       if (shortcut === 'toggle-right' && document) setRightCollapsed(v => !v);
       if (shortcut === 'cycle-view' && document) viewport.cycleMode();
-      if (shortcut === 'auto-clean' && canScan) scan('current');
+      if (shortcut === 'auto-clean' && canScan) scan();
       if (shortcut === 'undo') {
         if (manualBridgeToast) { undoManualBridge(manualBridgeToast.batchId); }
         else { undo(); }
@@ -2093,10 +2093,10 @@ export default function App() {
           <button
             type="button"
             className="hf-dock-tool-btn"
-            aria-label="Auto-Clean Page (D)"
-            title="Auto-Clean Page (D)"
+            aria-label={detectAll && pageCount > 1 ? 'Auto-Clean All Pages (D)' : 'Auto-Clean Page (D)'}
+            title={detectAll && pageCount > 1 ? 'Auto-Clean All Pages (D)' : 'Auto-Clean Page (D)'}
             disabled={!canScan}
-            onClick={() => scan('current')}
+            onClick={() => scan()}
           >
             <Scan size={18} strokeWidth={1.5} />
           </button>
@@ -2666,7 +2666,8 @@ export default function App() {
                       onHealEngineMode={setHealEngineMode}
                       canScan={canScan}
                       scanBusy={scanBusy}
-                      onAutoCleanPage={() => scan('current')}
+                      scopeAll={detectAll && pageCount > 1}
+                      onAutoCleanPage={() => scan()}
                       hasManualStrokes={healingStrokes.some(s => s.mode === 'add')}
                       onApplyStrokes={applyHealingRemove}
                       onClearStrokes={() => setHealingStrokes([])}
