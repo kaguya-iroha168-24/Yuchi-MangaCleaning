@@ -25,16 +25,16 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 from starlette.background import BackgroundTask
 
-from mangaclean.core.bubble_detector import estimate_bubble
-from mangaclean.core.bubble_review import CANDIDATE_KINDS, REVIEW_DECISIONS
-from mangaclean.core.region_graph import RegionGraph, TextRegion, image_digest
-from mangaclean.core.dialogue import Dialogue, manga_lettering
-from mangaclean.core.composition import page_composition
-from mangaclean.core.ocr_result import update_source_region
-from mangaclean.core.text_cleaning import AUTO, TELEA, WHITE, NS, restore_text, selection_mask, CleanResult, synthesize_texture_block
-from mangaclean.core.manga_inpaint import restore_manga_roi, warmup_local_lama_async
-from mangaclean.services.bubble_geometry import reframe_bubble
-from mangaclean.services.manga_order import (
+from YuchiClean.core.bubble_detector import estimate_bubble
+from YuchiClean.core.bubble_review import CANDIDATE_KINDS, REVIEW_DECISIONS
+from YuchiClean.core.region_graph import RegionGraph, TextRegion, image_digest
+from YuchiClean.core.dialogue import Dialogue, manga_lettering
+from YuchiClean.core.composition import page_composition
+from YuchiClean.core.ocr_result import update_source_region
+from YuchiClean.core.text_cleaning import AUTO, TELEA, WHITE, NS, restore_text, selection_mask, CleanResult, synthesize_texture_block
+from YuchiClean.core.manga_inpaint import restore_manga_roi, warmup_local_lama_async
+from YuchiClean.services.bubble_geometry import reframe_bubble
+from YuchiClean.services.manga_order import (
     _align_dialogues_order,
     expand_bubble_in_doc,
     expand_text_region_in_doc,
@@ -45,22 +45,22 @@ from mangaclean.services.manga_order import (
     split_bubble_in_doc,
     split_text_region_in_doc,
 )
-from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble, prepare_text_selection
-from mangaclean.services.detection import OPENCV, SHIMA, detect
-from mangaclean.services.detection_runtime import DetectionCancelled, detect_with_fallback
-from mangaclean.services.image_io import read_image, write_image
-from mangaclean.services.ocr import OCRCancelled, close_ocr, crop_region, ocr_config, recognize, source_text_digest
-from mangaclean.services.ogkalu_text import warmup_ogkalu_async
-from mangaclean.services.archive_io import ARCHIVE_CONTAINER_EXTS, extract_archive_pages
-from mangaclean.services.project_io import load_project, save_project
-from mangaclean.services.chapter import Chapter, chapter_manifest
+from YuchiClean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble, prepare_text_selection
+from YuchiClean.services.detection import OPENCV, SHIMA, detect
+from YuchiClean.services.detection_runtime import DetectionCancelled, detect_with_fallback
+from YuchiClean.services.image_io import read_image, write_image
+from YuchiClean.services.ocr import OCRCancelled, close_ocr, crop_region, ocr_config, recognize, source_text_digest
+from YuchiClean.services.ogkalu_text import warmup_ogkalu_async
+from YuchiClean.services.archive_io import ARCHIVE_CONTAINER_EXTS, extract_archive_pages
+from YuchiClean.services.project_io import load_project, save_project
+from YuchiClean.services.chapter import Chapter, chapter_manifest
 from backend.chapter_routes import chapter_state, open_chapter, save_chapter
 from backend.export_studio import StudioExportRequest, execute_studio_export
 from backend.system_telemetry import get_system_telemetry, validate_disk_paths, reveal_path_in_explorer
-from mangaclean.services.yuchi_process import close_detector, detection_config, warm_detector
-from mangaclean.services.typesetting import available_fonts, render_dialogue, composite_page, dialogue_cover_rect, page_artwork, clear_render_cache, close_typesetter, TypesettingUnavailable
-from mangaclean.services.text_regions import bubble_shape_radius, compute_region_corner_radius
-from mangaclean.services.export_preflight import dialogue_export_issues, write_verified_image
+from YuchiClean.services.yuchi_process import close_detector, detection_config, warm_detector
+from YuchiClean.services.typesetting import available_fonts, render_dialogue, composite_page, dialogue_cover_rect, page_artwork, clear_render_cache, close_typesetter, TypesettingUnavailable
+from YuchiClean.services.text_regions import bubble_shape_radius, compute_region_corner_radius
+from YuchiClean.services.export_preflight import dialogue_export_issues, write_verified_image
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".cache"
@@ -90,7 +90,7 @@ if FRONTEND_ORIGIN:
 elif DEV_PORT.isdigit() and 1 <= int(DEV_PORT) <= 65535:
     ORIGINS.add(f"http://127.0.0.1:{int(DEV_PORT)}")
 
-app = FastAPI(title="Yuchi Labs Tauri local API", version="1.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="YuchiVers local API", version="1.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=sorted(ORIGINS), allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"], expose_headers=["Content-Disposition"], allow_credentials=False)
 server = None
 detector_startup_cancel = threading.Event()
@@ -301,7 +301,7 @@ async def bounded_upload(upload: UploadFile, limit: int) -> Path:
 @app.get("/v1/health", dependencies=[])
 def health(request: Request):
     require_auth(request.headers.get("authorization"))
-    return {"ok": True, "schema": 1, "identity": "Yuchi Labs Tauri", "pid": os.getpid()}
+    return {"ok": True, "schema": 1, "identity": "YuchiVers", "pid": os.getpid()}
 
 
 @app.post("/v1/shutdown")
@@ -2263,7 +2263,7 @@ def main() -> None:
             warmup_ogkalu_async()
         sleep(1.9)
         if not detector_startup_cancel.is_set():
-            from mangaclean.core.manga_inpaint import warmup_local_lama_async
+            from YuchiClean.core.manga_inpaint import warmup_local_lama_async
             warmup_local_lama_async()
             warm_detector(detector_startup_cancel)
 

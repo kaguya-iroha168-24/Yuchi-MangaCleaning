@@ -5,8 +5,8 @@ from pathlib import Path
 import os
 import cv2
 import numpy as np
-from mangaclean.services.detection_runtime import detect_with_fallback
-from mangaclean.services.yuchi_process import close_detector
+from YuchiClean.services.detection_runtime import detect_with_fallback
+from YuchiClean.services.yuchi_process import close_detector
 
 assert os.environ.get('CUDA_VISIBLE_DEVICES')=='-1'
 report_dir=Path(r'E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration\shima-parity')

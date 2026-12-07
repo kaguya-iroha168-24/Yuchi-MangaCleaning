@@ -9,7 +9,7 @@ from unittest.mock import patch
 import cv2,numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
+from YuchiClean.core.bubble_detector import Bubble
 
 
 class AutomaticQueue(unittest.TestCase):

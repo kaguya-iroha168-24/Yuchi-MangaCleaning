@@ -25,7 +25,7 @@ _cache_bytes = 0
 
 
 def renderer_stamp():
-    return tuple((ROOT/path).stat().st_mtime_ns for path in ('engine/mangaclean/services/typesetting_render.py', 'engine/mangaclean/services/font_catalog.py', 'scripts/typesetting_worker.py'))
+    return tuple((ROOT/path).stat().st_mtime_ns for path in ('engine/YuchiClean/services/typesetting_render.py', 'engine/YuchiClean/services/font_catalog.py', 'scripts/typesetting_worker.py'))
 
 
 class TypesettingUnavailable(RuntimeError):

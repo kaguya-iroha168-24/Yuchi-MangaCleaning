@@ -63,7 +63,7 @@ def scan():
     import cv2
     from fastapi.testclient import TestClient
     from backend import main
-    from mangaclean.services.yuchi_process import close_detector
+    from YuchiClean.services.yuchi_process import close_detector
     client = TestClient(main.app)
     headers = dict(Authorization='Bearer '+main.TOKEN, Origin='http://tauri.localhost')
     previous = REPORT/'SCANS.json'
@@ -104,8 +104,8 @@ def workflow():
     import numpy as np
     from fastapi.testclient import TestClient
     from backend import main
-    from mangaclean.core.text_cleaning import AUTO
-    from mangaclean.services.project_io import load_project
+    from YuchiClean.core.text_cleaning import AUTO
+    from YuchiClean.services.project_io import load_project
     selected = dict(MadouTaiga=2, ARMS=3, Akuhamu=5, AisazuNihaIrarenai=13, BEMADER_P=6, AppareKappore=1)
     client=TestClient(main.app);headers=dict(Authorization='Bearer '+main.TOKEN,Origin='http://tauri.localhost')
     rows=[];panels=[]

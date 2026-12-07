@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { fetchSystemTelemetry, openExternalUrl, pickExportDirectory, type Api, type DetectionMode, type SystemTelemetry } from '../api';
-import { MangaCleanLogo } from './MangaCleanIcons';
+import { MangaCleanLogo } from './YuchiCleanIcons';
 import { PromptEditorDialog } from './PromptEditorDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import {

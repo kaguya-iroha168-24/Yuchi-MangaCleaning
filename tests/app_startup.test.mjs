@@ -86,7 +86,7 @@ test('actual App renders the Yuchi Hyper-Flow Home Hub before any page is opened
     if (name === 'react/jsx-runtime') return synth(jsxRuntimeMod);
     if (name === 'lucide-react') return synth(lucideMod);
     if (name === 'sonner') return synth({ toast: () => {} });
-    if (name === './MangaCleanIcons') return synth(stubIcons());
+    if (name === './YuchiCleanIcons') return synth(stubIcons());
     if (name === './ui/HyperFlowControls') return hfControlsMod;
     if (name === './home/StudioShelf') return studioShelfMod;
     if (name === '../api') return synth({ ...stubApi(), pickExportDirectory: async () => null });
@@ -110,7 +110,7 @@ test('actual App renders the Yuchi Hyper-Flow Home Hub before any page is opened
     if (name === 'lucide-react') return synth(lucideMod);
     if (name === './components/AtelierHomeScreen') return homeMod;
     if (name === './utils/settingsStorage') return synth(stubSettingsStorage());
-    if (name === './components/MangaCleanIcons') return synth(stubIcons());
+    if (name === './components/YuchiCleanIcons') return synth(stubIcons());
     if (name === './api') return synth(stubApi());
     const values = Object.fromEntries((imports.get(name) ?? []).map(key => [key, key === 'sourceValue' ? () => '' : /^[A-Z]/.test(key) ? props => props?.children ?? null : () => {}]));
     for (const key of ['PageFrames', 'PageNavigation', 'ViewportController', 'RegionInteraction']) {
@@ -212,7 +212,7 @@ test('App renders Style-only Typography Inspector + OnCanvasHud in Typeset stage
       if (name === 'react/jsx-runtime') return synth(jsxRuntimeMod);
       if (name === 'lucide-react') return synth(lucideMod);
       if (name === './ui/HyperFlowControls') return hfControlsMod;
-      if (name === './MangaCleanIcons') return synth(stubIcons());
+      if (name === './YuchiCleanIcons') return synth(stubIcons());
       return synth({ LoupePreview: () => null, MiniMap: () => null, ViewportReadout: () => null });
     });
 
@@ -233,7 +233,7 @@ test('App renders Style-only Typography Inspector + OnCanvasHud in Typeset stage
       if (name === './components/OnCanvasHud') return hudMod;
       if (name === './components/StudioShell') return shellMod;
       if (name === './utils/settingsStorage') return synth(stubSettingsStorage());
-      if (name === './components/MangaCleanIcons') return synth(stubIcons());
+      if (name === './components/YuchiCleanIcons') return synth(stubIcons());
       if (name === './api') return synth(stubApi());
       if (name === './ui/qolContext') return synth({ QolCanvasContext: React.createContext(null), useQolCanvas: () => null });
       if (name === './components/CanvasWorkspace') {

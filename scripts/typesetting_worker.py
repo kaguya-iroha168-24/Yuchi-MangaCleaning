@@ -4,7 +4,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine'))
-from mangaclean.services.typesetting_render import browser_fonts, render
+from YuchiClean.services.typesetting_render import browser_fonts, render
 
 
 for line in sys.stdin:

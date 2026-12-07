@@ -28,8 +28,8 @@ def digest(path):
 def prepare():
     sys.path.insert(0, str(ROOT))
     import cv2
-    from mangaclean.services.project_io import load_project
-    from mangaclean.services.yuchi_process import detection_config
+    from YuchiClean.services.project_io import load_project
+    from YuchiClean.services.yuchi_process import detection_config
     baseline = WORK / "baseline"
     REPORT.mkdir(parents=True, exist_ok=True)
     WORK.mkdir(parents=True, exist_ok=True)
@@ -67,8 +67,8 @@ def domain(side, result_path, image_path, output):
     import cv2
     import numpy as np
     sys.path.insert(0, str(WORK / "baseline" if side == "baseline" else ROOT))
-    from mangaclean.services import detection
-    from mangaclean.services.yuchi_process import detection_config
+    from YuchiClean.services import detection
+    from YuchiClean.services.yuchi_process import detection_config
     result = json.loads(Path(result_path).read_text(encoding="utf-8"))
     image = cv2.imread(image_path)
     detection.YuchiProcess.predict = lambda self, image: deepcopy(result)

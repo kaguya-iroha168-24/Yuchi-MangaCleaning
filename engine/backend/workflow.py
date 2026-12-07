@@ -12,11 +12,11 @@ from pydantic import BaseModel, Field
 import cv2
 import numpy as np
 from backend.automatic_processing import clean_page
-from mangaclean.core.manga_inpaint import lama_is_dynamic, restore_manga_roi, warmup_local_lama_async
-from mangaclean.core.text_cleaning import restore_text, AUTO, TELEA, WHITE, NS, _background_samples, synthesize_texture_block
-from mangaclean.services.cleaning_pipeline import prepare_lama_text_mask, prepare_text_selection
-from mangaclean.services.manga_order import sort_items_manga_rtl
-from mangaclean.services.text_regions import locate_text, merge_text_candidates
+from YuchiClean.core.manga_inpaint import lama_is_dynamic, restore_manga_roi, warmup_local_lama_async
+from YuchiClean.core.text_cleaning import restore_text, AUTO, TELEA, WHITE, NS, _background_samples, synthesize_texture_block
+from YuchiClean.services.cleaning_pipeline import prepare_lama_text_mask, prepare_text_selection
+from YuchiClean.services.manga_order import sort_items_manga_rtl
+from YuchiClean.services.text_regions import locate_text, merge_text_candidates
 
 
 class ScanRequest(BaseModel):

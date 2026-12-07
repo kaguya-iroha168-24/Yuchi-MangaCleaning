@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend import main
-from mangaclean.services import typesetting
-from mangaclean.services.project_io import load_project
+from YuchiClean.services import typesetting
+from YuchiClean.services.project_io import load_project
 
 DIAG = ROOT.parent/'Yuchi-Diagnostics/mangaclean-tauri-ui07'
 

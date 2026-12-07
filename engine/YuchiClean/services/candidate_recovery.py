@@ -1,7 +1,7 @@
 """Bounded automatic proposals; primary Shima candidates are never replaced."""
 from time import perf_counter
 import numpy as np
-from mangaclean.core.bubble_detector import detect_bubbles
+from YuchiClean.core.bubble_detector import detect_bubbles
 
 def bounds(bubble):
     x,y,w,h=bubble.provenance.get('native_prediction_rect',bubble.rect)

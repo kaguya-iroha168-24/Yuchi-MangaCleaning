@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 from tests import test_typesetting as previous
 from backend import main
-from mangaclean.services import typesetting, export_preflight
+from YuchiClean.services import typesetting, export_preflight
 
 
 class PreflightTests(unittest.TestCase):

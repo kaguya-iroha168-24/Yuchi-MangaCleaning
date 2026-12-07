@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services.project_io import load_project
+from YuchiClean.services.project_io import load_project
 
 
 class TextRegionEditing(unittest.TestCase):

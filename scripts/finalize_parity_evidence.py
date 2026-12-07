@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPORT = Path(r'E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration')
 PARITY = REPORT / 'shima-parity'
 sys.path.insert(0, str(ROOT))
-from mangaclean.services.project_io import load_project
+from YuchiClean.services.project_io import load_project
 
 
 def read(name):

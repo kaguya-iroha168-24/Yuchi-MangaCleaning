@@ -1,8 +1,8 @@
 """ROI editing preserves existing segmentation in original page coordinates."""
 import unittest
 import numpy as np
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.services.bubble_geometry import reframe_bubble
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.services.bubble_geometry import reframe_bubble
 
 class GeometryTests(unittest.TestCase):
     def bubble(self):

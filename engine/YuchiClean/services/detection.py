@@ -7,10 +7,10 @@ from time import perf_counter
 import numpy as np
 import cv2
 
-from mangaclean.core.bubble_detector import Bubble, detect_bubbles, estimate_bubble
-from mangaclean.core.detector import detect_text
-from mangaclean.core.mask_processor import validate_image
-from mangaclean.core.text_cleaning import selection_mask
+from YuchiClean.core.bubble_detector import Bubble, detect_bubbles, estimate_bubble
+from YuchiClean.core.detector import detect_text
+from YuchiClean.core.mask_processor import validate_image
+from YuchiClean.core.text_cleaning import selection_mask
 from .yuchi_process import YuchiProcess
 
 YUCHI = 'yuchi_v4'

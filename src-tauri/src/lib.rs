@@ -160,7 +160,7 @@ fn health(port: u16, token: &str) -> bool {
     let mut bytes = Vec::new();
     if stream.read_to_end(&mut bytes).is_err() { return false; }
     let response = String::from_utf8_lossy(&bytes);
-    response.starts_with("HTTP/1.1 200") && response.contains("\"identity\":\"Yuchi Labs Tauri\"")
+    response.starts_with("HTTP/1.1 200") && response.contains("\"identity\":\"YuchiVers\"")
 }
 
 fn stop_backend(child: &mut Child, session: &Session) {
@@ -827,7 +827,7 @@ fn acquire_instance_mutex(root: &std::path::Path) -> bool {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    let mut wide_name: Vec<u16> = format!("Local\\YuchiLabsMangaClean_{hash:016x}").encode_utf16().collect();
+    let mut wide_name: Vec<u16> = format!("Local\\YuchiVersLabsYuchiClean_{hash:016x}").encode_utf16().collect();
     wide_name.push(0);
     unsafe {
         let handle = CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr());
@@ -889,7 +889,7 @@ fn record_and_notify_startup_guard(
         cache.join("startup-guard.json"),
         serde_json::to_string_pretty(&report).unwrap_or_default(),
     );
-    eprintln!("[Yuchi Labs Startup Guard] {message}");
+    eprintln!("[YuchiVers Startup Guard] {message}");
     if !focused && std::env::var("YUCHI_SUPPRESS_STARTUP_DIALOG").ok().as_deref() != Some("1") {
         #[link(name = "user32")]
         extern "system" {
@@ -1039,7 +1039,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![bootstrap, get_system_telemetry, reveal_path, pick_export_directory, open_exported_file, open_external_url])
         .build(tauri::generate_context!())
-        .expect("Failed to build Yuchi Labs Tauri")
+        .expect("Failed to build YuchiVers")
         .run(|app, event| {
             match event {
                 tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } => {

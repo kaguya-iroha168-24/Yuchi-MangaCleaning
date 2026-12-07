@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import cv2,numpy as np
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
+from YuchiClean.core.bubble_detector import Bubble
 
 class ScanWorkflow(unittest.TestCase):
     def setUp(self):
@@ -23,8 +23,8 @@ class ScanWorkflow(unittest.TestCase):
         self.assertEqual(main.store.job['status'],'done',main.store.job)
 
     def test_detect_only_supports_current_and_all_14_pages_without_ocr_or_cleaning(self):
-        from mangaclean.services.chapter import Chapter
-        from mangaclean.core.region_graph import RegionGraph
+        from YuchiClean.services.chapter import Chapter
+        from YuchiClean.core.region_graph import RegionGraph
         from tempfile import TemporaryDirectory
         image=np.full((80,100,3),255,np.uint8)
         with TemporaryDirectory(dir=main.CACHE) as directory:

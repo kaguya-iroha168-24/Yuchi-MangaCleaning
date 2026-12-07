@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from mangaclean.services import yuchi_process as detector
+from YuchiClean.services import yuchi_process as detector
 from scripts.yuchi_inference import automatic_device
 
 

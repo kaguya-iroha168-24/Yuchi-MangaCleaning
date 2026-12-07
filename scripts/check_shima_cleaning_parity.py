@@ -19,10 +19,10 @@ BASELINE_PYTHON=r'E:\BagassZx\DemoClean\.venv\Scripts\python.exe'
 def side_run(side):
     import cv2,numpy as np
     sys.path.insert(0,str(WORK/'baseline' if side=='baseline' else ROOT))
-    from mangaclean.services import detection
-    from mangaclean.services.yuchi_process import detection_config
-    from mangaclean.services.cleaning_pipeline import prepare_bubble,execute
-    from mangaclean.core.text_cleaning import restore_text,AUTO,TELEA,WHITE
+    from YuchiClean.services import detection
+    from YuchiClean.services.yuchi_process import detection_config
+    from YuchiClean.services.cleaning_pipeline import prepare_bubble,execute
+    from YuchiClean.core.text_cleaning import restore_text,AUTO,TELEA,WHITE
     result_path=REPORT/f'{side}-{DEVICE}-page_009.json'
     if not result_path.exists():result_path=REPORT/f'{side}-cpu-page_009.json'
     raw=json.loads(result_path.read_text())

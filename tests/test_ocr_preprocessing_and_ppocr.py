@@ -6,7 +6,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from mangaclean.services.ocr import (
+from YuchiClean.services.ocr import (
     AutoOCRProvider,
     OCRUnavailable,
     PPOCRv4EnglishProvider,

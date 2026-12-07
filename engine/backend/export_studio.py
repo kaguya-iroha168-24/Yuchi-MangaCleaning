@@ -20,8 +20,8 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from mangaclean.services.export_preflight import dialogue_export_issues
-from mangaclean.services.typesetting import (
+from YuchiClean.services.export_preflight import dialogue_export_issues
+from YuchiClean.services.typesetting import (
     TypesettingUnavailable,
     composite_page,
     dialogue_cover_rect,

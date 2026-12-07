@@ -8,8 +8,8 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
 
 
 class TextDetectionMode(unittest.TestCase):
@@ -32,7 +32,7 @@ class TextDetectionMode(unittest.TestCase):
                                  np.zeros(source.shape[:2], np.uint8), bubbles=[self.bubble], region_graph=graph)
         main.store.document = self.doc
         self.boxes = [((35, 40, 44, 62), .91), ((138, 40, 44, 62), .87)]
-        detector = patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=self.boxes)
+        detector = patch('YuchiClean.services.text_regions.detect_text_bubbles', return_value=self.boxes)
         self.detect = detector.start()
         self.addCleanup(detector.stop)
 
@@ -123,7 +123,7 @@ class TextDetectionMode(unittest.TestCase):
 
     def test_detect_text_forwards_include_free_text_option(self):
         self.detect.stop()
-        with patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=self.boxes) as mock_detect:
+        with patch('YuchiClean.services.text_regions.detect_text_bubbles', return_value=self.boxes) as mock_detect:
             self.post('/v1/detect-text', {'include_free_text': True})
             self.wait()
             mock_detect.assert_called_once_with(self.doc.source, include_free_text=True)
@@ -132,7 +132,7 @@ class TextDetectionMode(unittest.TestCase):
         from io import BytesIO
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from mangaclean.services.project_io import load_project, save_project
+        from YuchiClean.services.project_io import load_project, save_project
 
         self.detect.stop()
         source = np.full((320, 320, 3), 255, np.uint8)
@@ -164,7 +164,7 @@ class TextDetectionMode(unittest.TestCase):
             self.assertEqual(main.store.document.region_graph.to_dict(), doc.region_graph.to_dict())
 
     def test_page_resize_scales_image_bubbles_regions_dialogues_and_supports_undo(self):
-        from mangaclean.core.dialogue import Dialogue
+        from YuchiClean.core.dialogue import Dialogue
         graph = self.doc.region_graph
         region = TextRegion((40, 40, 60, 40), bubble_id=self.bubble.id, source_text='Hello')
         graph.add(region)
@@ -211,7 +211,7 @@ class TextDetectionMode(unittest.TestCase):
             self.assertEqual(self.doc.dialogues[0].text, 'Edit saat scan!')
 
     def test_tall_vertical_strip_selection_preserves_top_and_bottom_text(self):
-        from mangaclean.services.cleaning_pipeline import prepare_text_selection
+        from YuchiClean.services.cleaning_pipeline import prepare_text_selection
 
         page = np.full((920, 120, 3), 255, np.uint8)
         # Tall narrow strip (48x900) with glyph-sized ink near top (y=16..30) and bottom (y=878..892) corners

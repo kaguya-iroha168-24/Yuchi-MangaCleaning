@@ -11,7 +11,7 @@ sys.path.insert(0,str(ROOT))
 import cv2
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services.project_io import load_project
+from YuchiClean.services.project_io import load_project
 
 REPORT=Path(r'E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration\realworld-20261028')
 

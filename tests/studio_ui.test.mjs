@@ -41,7 +41,7 @@ async function load(path, modules = {}) {
     if (modules[specifier]) return modules[specifier];
     if (specifier === './CanvasWorkspace') return { LoupePreview: () => null, MiniMap: () => null, ViewportReadout: () => null };
     if (specifier === 'react-dom') return { createPortal: children => children };
-    if (specifier === './MangaCleanIcons') return iconStubs;
+    if (specifier === './YuchiCleanIcons') return iconStubs;
     if (specifier === '../api') return apiStubs;
     if (specifier === './AtelierSelect') return { AtelierSelect: ({ value }) => React.createElement('button', { type: 'button' }, String(value)), getModelOptionBadge: () => null };
     if (specifier === '../utils/settingsStorage') {

@@ -21,7 +21,7 @@ import {
   type State,
   type SystemTelemetry,
 } from '../api';
-import { MangaCleanLogo } from './MangaCleanIcons';
+import { MangaCleanLogo } from './YuchiCleanIcons';
 import { extractDroppedFiles } from '../utils/fileDrop';
 import {
   loadRecentProjects,

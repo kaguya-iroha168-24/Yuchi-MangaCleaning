@@ -49,7 +49,7 @@ Pilih salah satu cara berikut:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
   ```
 
-> **Privasi API Key:** API key (Gemini / OpenAI / DeepSeek) tidak pernah disimpan di repositori Git. Pengaturan disimpan lokal di `%LOCALAPPDATA%\YuchiLabs\MangaClean` pada masing-masing PC.
+> **Privasi API Key:** API key (Gemini / OpenAI / DeepSeek) tidak pernah disimpan di repositori Git. Pengaturan disimpan lokal di `%LOCALAPPDATA%\YuchiVersLabs\YuchiClean` pada masing-masing PC.
 >
 > **Estimasi Ruang Disk & Pembersihan Cache Rust:**
 > - `git clone` (termasuk model ONNX): **~260 MB** · setelah `npm install` + `.venv-standalone`: **~700 MB**.
@@ -80,7 +80,7 @@ Pilih salah satu cara berikut:
 ├─ src-tauri/         # Desktop shell Rust (Tauri 2 → YuchiVers.exe)
 ├─ engine/            # Backend Python
 │  ├─ backend/        # FastAPI + Uvicorn (API, workflow, translation, export)
-│  └─ mangaclean/     # Inti PCD (inpainting, masking, deteksi, OCR, typesetting)
+│  └─ YuchiClean/     # Inti PCD (inpainting, masking, deteksi, OCR, typesetting)
 ├─ resources/         # Aset & bobot model lokal
 │  ├─ models/         # Model ONNX lokal (lama, ogkalu, ppocr_v4_en)
 │  ├─ configs/        # Konfigurasi lokal (detection.json, ocr.json)

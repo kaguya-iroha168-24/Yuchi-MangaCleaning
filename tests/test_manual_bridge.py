@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 
 from backend import main
 from backend.manual_bridge import parse_manual_bridge_text
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.services.chapter import Chapter
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.services.chapter import Chapter
 
 Dialogue = main.Dialogue
 

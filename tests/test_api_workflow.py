@@ -98,7 +98,7 @@ def test_websocket_session_and_origin():
 
 
 def test_verified_save_and_export():
-    from mangaclean.services.project_io import load_project
+    from YuchiClean.services.project_io import load_project
     client = TestClient(main.app)
     source, png = make_page()
     response = client.post('/v1/open?discard=true', headers=HEADERS,

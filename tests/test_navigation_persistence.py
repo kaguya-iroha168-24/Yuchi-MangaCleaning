@@ -5,10 +5,10 @@ from unittest.mock import patch
 import unittest
 import numpy as np
 from backend.main import Document, HISTORY_LIMIT, Store
-from mangaclean.core.dialogue import Dialogue
-from mangaclean.core.region_graph import RegionGraph
-from mangaclean.services.chapter import Chapter
-from mangaclean.services import chapter as codec
+from YuchiClean.core.dialogue import Dialogue
+from YuchiClean.core.region_graph import RegionGraph
+from YuchiClean.services.chapter import Chapter
+from YuchiClean.services import chapter as codec
 
 
 class NavigationPersistence(unittest.TestCase):

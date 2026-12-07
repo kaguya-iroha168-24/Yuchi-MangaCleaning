@@ -11,7 +11,7 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from mangaclean.services.ppocr_v4_en import close_ppocr_v4_en, recognize_ppocr_v4_en
+from YuchiClean.services.ppocr_v4_en import close_ppocr_v4_en, recognize_ppocr_v4_en
 
 ROOT=Path(__file__).resolve().parents[3]
 RUNTIME_IDLE_SECONDS=300

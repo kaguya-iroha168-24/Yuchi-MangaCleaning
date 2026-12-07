@@ -9,9 +9,9 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph
-from mangaclean.services.project_io import load_project, save_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph
+from YuchiClean.services.project_io import load_project, save_project
 
 
 class ManualBubble(unittest.TestCase):
@@ -131,7 +131,7 @@ class ManualBubble(unittest.TestCase):
 
     def test_multi_stroke_manga_roi_inpainting_bridges_lines_and_respects_eraser(self):
         import cv2
-        from mangaclean.core.manga_inpaint import restore_manga_roi
+        from YuchiClean.core.manga_inpaint import restore_manga_roi
 
         art = np.full((120, 120, 3), 255, np.uint8)
         art[38:41, :] = 0  # horizontal panel divider
@@ -167,7 +167,7 @@ class ManualBubble(unittest.TestCase):
         # AI mode must composite only within mask and safely fall back to local when offline
         roi_mask = np.zeros((120, 120), np.uint8)
         roi_mask[44:60, 52:68] = 255
-        with patch('mangaclean.core.manga_inpaint._try_gemini_ai_inpaint', return_value=(None, 'offline')):
+        with patch('YuchiClean.core.manga_inpaint._try_gemini_ai_inpaint', return_value=(None, 'offline')):
             fallback = restore_manga_roi(sfx_img, roi_mask, engine='ai')
             self.assertEqual(fallback.method, 'Local LaMa ONNX')
             self.assertEqual(fallback.outside_changed_pixels, 0)
@@ -176,8 +176,8 @@ class ManualBubble(unittest.TestCase):
         from copy import deepcopy
         from time import monotonic, sleep
         from backend.workflow import _resolve_inpaint_method
-        from mangaclean.core.region_graph import TextRegion
-        from mangaclean.core.text_cleaning import AUTO
+        from YuchiClean.core.region_graph import TextRegion
+        from YuchiClean.core.text_cleaning import AUTO
 
         self.assertEqual(_resolve_inpaint_method('auto'), AUTO)
 
@@ -203,7 +203,7 @@ class ManualBubble(unittest.TestCase):
 
         # 2) Scan & Clean (detect-text) skips already-healed SFX but keeps and cleans normal text box
         boxes = [((30, 20, 80, 24), 0.90), ((30, 110, 80, 24), 0.92)]
-        with patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=boxes):
+        with patch('YuchiClean.services.text_regions.detect_text_bubbles', return_value=boxes):
             start = self.client.post('/v1/detect-text', headers=self.headers, json={})
             self.assertEqual(start.status_code, 200, start.text)
             deadline = monotonic() + 5

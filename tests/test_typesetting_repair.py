@@ -3,7 +3,7 @@ from dataclasses import asdict
 import unittest
 from tests import test_typesetting as existing
 from backend import main
-from mangaclean.services import typesetting
+from YuchiClean.services import typesetting
 
 
 class RepairTests(unittest.TestCase):

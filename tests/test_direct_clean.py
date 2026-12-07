@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
+from YuchiClean.core.bubble_detector import Bubble
 from tests.test_api_workflow import make_page
 
 class DirectClean(unittest.TestCase):

@@ -7,7 +7,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import main
-from mangaclean.services.project_io import load_project
+from YuchiClean.services.project_io import load_project
 
 
 def check() -> None:

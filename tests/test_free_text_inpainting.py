@@ -2,8 +2,8 @@ import unittest
 import numpy as np
 import cv2
 
-from mangaclean.core.text_cleaning import restore_text, AUTO, TELEA, WHITE
-from mangaclean.services.cleaning_pipeline import prepare_text_selection
+from YuchiClean.core.text_cleaning import restore_text, AUTO, TELEA, WHITE
+from YuchiClean.services.cleaning_pipeline import prepare_text_selection
 
 
 class TestFreeTextInpainting(unittest.TestCase):
@@ -35,7 +35,7 @@ class TestFreeTextInpainting(unittest.TestCase):
         from unittest.mock import patch
         from fastapi.testclient import TestClient
         from backend import main
-        from mangaclean.core.region_graph import RegionGraph
+        from YuchiClean.core.region_graph import RegionGraph
 
         client = TestClient(main.app)
         headers = {'Authorization': 'Bearer ' + main.TOKEN}
@@ -60,11 +60,11 @@ class TestFreeTextInpainting(unittest.TestCase):
 
             def spy_lama(crop, mask, *, engine='auto', method=AUTO, radius=2.5):
                 lama_calls.append((crop.shape[:2], engine))
-                from mangaclean.core.manga_inpaint import restore_manga_roi
+                from YuchiClean.core.manga_inpaint import restore_manga_roi
                 return restore_manga_roi(crop, mask, engine=engine, method=method, radius=radius)
 
-            with patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=[(white_box, 0.92), (tone_box, 0.90)]), \
-                 patch('mangaclean.services.text_regions.compute_region_corner_radius', return_value=('rect', 0)), \
+            with patch('YuchiClean.services.text_regions.detect_text_bubbles', return_value=[(white_box, 0.92), (tone_box, 0.90)]), \
+                 patch('YuchiClean.services.text_regions.compute_region_corner_radius', return_value=('rect', 0)), \
                  patch('backend.workflow.restore_manga_roi', side_effect=spy_lama):
                 res = client.post('/v1/detect-text', headers=headers, json={'inpaint_method': 'lama'})
                 self.assertEqual(res.status_code, 200, res.text)
@@ -88,7 +88,7 @@ class TestFreeTextInpainting(unittest.TestCase):
         from unittest.mock import patch
         from fastapi.testclient import TestClient
         from backend import main
-        from mangaclean.core.region_graph import RegionGraph
+        from YuchiClean.core.region_graph import RegionGraph
 
         client = TestClient(main.app)
         headers = {'Authorization': 'Bearer ' + main.TOKEN}
@@ -112,11 +112,11 @@ class TestFreeTextInpainting(unittest.TestCase):
                 lama_calls.append((crop.shape[:2], int(cv2.countNonZero(mask)), engine))
                 out = crop.copy()
                 out[mask > 0] = (200, 200, 200)
-                from mangaclean.core.text_cleaning import CleanResult
+                from YuchiClean.core.text_cleaning import CleanResult
                 return CleanResult(out, 'Local LaMa ONNX', int(cv2.countNonZero(mask)), 'mock')
 
-            with patch('mangaclean.services.text_regions.detect_text_bubbles', return_value=[(box_a, 0.90), (box_b, 0.88)]), \
-                 patch('mangaclean.services.text_regions.compute_region_corner_radius', return_value=('rect', 0)), \
+            with patch('YuchiClean.services.text_regions.detect_text_bubbles', return_value=[(box_a, 0.90), (box_b, 0.88)]), \
+                 patch('YuchiClean.services.text_regions.compute_region_corner_radius', return_value=('rect', 0)), \
                  patch('backend.workflow.restore_manga_roi', side_effect=fake_lama):
                 res = client.post('/v1/detect-text', headers=headers, json={'inpaint_method': 'lama'})
                 self.assertEqual(res.status_code, 200, res.text)
@@ -134,7 +134,7 @@ class TestFreeTextInpainting(unittest.TestCase):
 
     def test_ogkalu_tall_vertical_strip_uses_overlapping_tiles_and_dedupes(self):
         from unittest.mock import patch
-        from mangaclean.services import ogkalu_text
+        from YuchiClean.services import ogkalu_text
 
         tall = np.full((2000, 600, 3), 255, dtype=np.uint8)
         tile_offsets = []
@@ -168,8 +168,8 @@ class TestFreeTextInpainting(unittest.TestCase):
 
     def test_lama_tall_strip_tiles_at_native_resolution_and_masks_connected_lineart_and_white_halo(self):
         from unittest.mock import patch
-        from mangaclean.core import manga_inpaint
-        from mangaclean.services.cleaning_pipeline import prepare_lama_text_mask
+        from YuchiClean.core import manga_inpaint
+        from YuchiClean.services.cleaning_pipeline import prepare_lama_text_mask
 
         page = np.full((1000, 600, 3), 255, dtype=np.uint8)
         # Vertical background panel/tree line crossing all the way from y=0..1000 inside x=520
@@ -223,7 +223,7 @@ class TestFreeTextInpainting(unittest.TestCase):
 
     def test_ogkalu_accepts_low_confidence_small_free_text_above_019(self):
         from unittest.mock import patch
-        from mangaclean.services import ogkalu_text
+        from YuchiClean.services import ogkalu_text
 
         canvas = np.full((160, 160, 3), 255, dtype=np.uint8)
         cv2.putText(canvas, 'nnh', (34, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 10, 10), 1)

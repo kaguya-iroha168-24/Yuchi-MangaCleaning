@@ -20,7 +20,7 @@ const workspace=await compile('../src/components/CanvasWorkspace.tsx');await wor
  if(name.endsWith('/selection'))return selection;if(name.endsWith('/viewport'))return viewport;
  if(name.endsWith('/canvasTheme'))return canvasTheme;
  if(name.endsWith('/qolContext'))return moduleFor({useQolCanvas:()=>null});
- if(name.endsWith('/MangaCleanIcons'))return moduleFor({DualCanvasSplitIcon:'DualCanvasSplitIcon'});
+ if(name.endsWith('/YuchiCleanIcons'))return moduleFor({DualCanvasSplitIcon:'DualCanvasSplitIcon'});
  if(name.endsWith('/TextRegionOverlay'))return overlay;
  if(name.endsWith('/Typography'))return moduleFor({TypographyOverlay:'typography'});
  if(name==='react-konva')return moduleFor(Object.fromEntries(['Stage','Layer','Image','Rect','Line','Group','Circle'].map(key=>[key,'konva.'+key])));

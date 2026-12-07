@@ -15,16 +15,16 @@ from fastapi.testclient import TestClient
 from backend import main
 from backend.system_telemetry import reveal_path_in_explorer
 from backend.translation import OpenAICompatible
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.dialogue import Dialogue
-from mangaclean.core.manga_inpaint import _run_lama_patch
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.core.text_cleaning import AUTO, _background_samples, restore_text
-from mangaclean.services.archive_io import MAX_ENTRY_BYTES, _decode_pdf_image_object, extract_zip_cbz_images
-from mangaclean.services.chapter import Chapter, chapter_manifest
-from mangaclean.services.ocr import AutoOCRProvider, OCRUnavailable, PPOCRv4EnglishProvider, WindowsOCRProvider
-from mangaclean.services.ogkalu_text import _is_plausible_text_box
-from mangaclean.services.project_io import load_project, save_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.dialogue import Dialogue
+from YuchiClean.core.manga_inpaint import _run_lama_patch
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.core.text_cleaning import AUTO, _background_samples, restore_text
+from YuchiClean.services.archive_io import MAX_ENTRY_BYTES, _decode_pdf_image_object, extract_zip_cbz_images
+from YuchiClean.services.chapter import Chapter, chapter_manifest
+from YuchiClean.services.ocr import AutoOCRProvider, OCRUnavailable, PPOCRv4EnglishProvider, WindowsOCRProvider
+from YuchiClean.services.ogkalu_text import _is_plausible_text_box
+from YuchiClean.services.project_io import load_project, save_project
 
 
 def _make_simple_page(h=160, w=200):
@@ -250,7 +250,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
                 self.seen_inputs.append(img_t.copy())
                 return [img_t * 255.0]
 
-        import mangaclean.core.manga_inpaint as mi
+        import YuchiClean.core.manga_inpaint as mi
         mi._LAMA_OUTPUT_IS_UNIT = None
         sess = Fake255Session()
         # First pass with bright colored blue/red patch calibrates [0,255] scale and tests colored padding
@@ -280,7 +280,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
         import threading
         with patch.object(PPOCRv4EnglishProvider, 'recognize', side_effect=OCRUnavailable('test fallback')), \
              patch.object(WindowsOCRProvider, 'recognize', return_value={'text': 'NO!', 'provider': 'windows_ocr'}), \
-             patch('mangaclean.services.ocr.MangaOCRProvider.recognize') as ja_ocr:
+             patch('YuchiClean.services.ocr.MangaOCRProvider.recognize') as ja_ocr:
             res = AutoOCRProvider().recognize(crop, {'timeout_seconds': 30, 'device': 'cpu'}, threading.Event())
             self.assertEqual(res['text'], 'NO!')
             ja_ocr.assert_not_called()
@@ -315,7 +315,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
 
     def test_image_io_exif_orientation_and_webp_roundtrip(self):
         from PIL import Image
-        from mangaclean.services.image_io import read_image, write_image
+        from YuchiClean.services.image_io import read_image, write_image
         with TemporaryDirectory() as tmp:
             # 60x30 JPEG with EXIF Orientation=6 (90 CW) should decode as 30x60 (height=60, width=30)
             jpg_path = Path(tmp) / 'rotated.jpg'
@@ -403,7 +403,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
             self.assertTrue(pkg.is_file())
 
     def test_chisa_adaptive_bubble_shape_snaps_narration_and_fits_full_oval(self):
-        from mangaclean.services.text_regions import fit_region_to_bubble_shape
+        from YuchiClean.services.text_regions import fit_region_to_bubble_shape
         # 1. Sharp narration box where raw box slightly leaks outside the black frame
         narr = np.full((240, 240, 3), 140, np.uint8)
         cv2.rectangle(narr, (50, 40), (190, 200), (255, 255, 255), -1)
@@ -424,7 +424,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
         self.assertGreaterEqual(rad_o, int(round(min(fitted_o[2], fitted_o[3]) * 0.35)))
 
     def test_lama_dynamic_hw_selects_256_for_small_crop_and_512_for_fixed_model(self):
-        from mangaclean.core.manga_inpaint import _choose_lama_target, _lama_supports_dynamic_hw
+        from YuchiClean.core.manga_inpaint import _choose_lama_target, _lama_supports_dynamic_hw
 
         class DynIO:
             def __init__(self, shape): self.shape = shape
@@ -502,7 +502,7 @@ class P1PcdInpaintingOcrAndSecurityTests(unittest.TestCase):
         cv2.ellipse(seg, (55, 85), (47, 77), 0, 0, 360, 255, -1)
         # Simulate notch dent in segmentation around the glyph touching the wall
         seg[77:93, 6:19] = 0
-        from mangaclean.core.bubble_detector import Bubble
+        from YuchiClean.core.bubble_detector import Bubble
         bubble = Bubble(
             rect=(65, 35, 110, 170),
             interior=seg.copy(),

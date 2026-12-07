@@ -37,7 +37,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { MangaCleanLogo } from './components/MangaCleanIcons';
+import { MangaCleanLogo } from './components/YuchiCleanIcons';
 import { Api, ApiError, type ChapterState, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
 import { ChapterNavigator, type PageRailStat } from './components/ChapterNavigator';
 import { AtelierHomeScreen } from './components/AtelierHomeScreen';

@@ -2,10 +2,10 @@
 import cv2
 import numpy as np
 
-from mangaclean.core.region_graph import MAX_REGIONS, TextRegion
-from mangaclean.core.suggestions import overlap
-from mangaclean.services.cleaning_pipeline import enclosed_bubble_interior
-from mangaclean.services.ogkalu_text import DETECTOR, detect_text_bubbles
+from YuchiClean.core.region_graph import MAX_REGIONS, TextRegion
+from YuchiClean.core.suggestions import overlap
+from YuchiClean.services.cleaning_pipeline import enclosed_bubble_interior
+from YuchiClean.services.ogkalu_text import DETECTOR, detect_text_bubbles
 
 
 TEXT_DETECTION_ORIGIN = 'automatic_text_detection'

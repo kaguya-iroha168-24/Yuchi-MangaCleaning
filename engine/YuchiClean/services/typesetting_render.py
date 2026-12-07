@@ -11,8 +11,8 @@ from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageFont, features
 from fontTools.ttLib import TTFont
-from mangaclean.core.composition import typography_style
-from mangaclean.services.font_catalog import REQUESTED, requested_faces, face
+from YuchiClean.core.composition import typography_style
+from YuchiClean.services.font_catalog import REQUESTED, requested_faces, face
 
 FONT_ROOT = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
 FACES = {'Segoe UI': {400: 'segoeui.ttf', 700: 'segoeuib.ttf'},

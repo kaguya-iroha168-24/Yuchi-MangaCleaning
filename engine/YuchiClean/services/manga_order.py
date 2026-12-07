@@ -10,9 +10,9 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.dialogue import Dialogue, manga_lettering
-from mangaclean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.dialogue import Dialogue, manga_lettering
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
 
 T = TypeVar('T')
 Rect = tuple[int, int, int, int]
@@ -332,7 +332,7 @@ def expand_text_region_in_doc(doc, region: TextRegion, padding_ratio: float = 0.
     assert target is not None
     target.rect = new_rect
     if isinstance(target.provenance, dict):
-        from mangaclean.services.text_regions import compute_region_corner_radius
+        from YuchiClean.services.text_regions import compute_region_corner_radius
         shape, cr = compute_region_corner_radius(doc.source, new_rect)
         target.provenance = {
             **{k: v for k, v in target.provenance.items() if k != 'contour'},

@@ -6,11 +6,11 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import main
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.core.text_cleaning import WHITE, restore_text
-from mangaclean.services.cleaning_pipeline import prepare_text_selection
-from mangaclean.services.ogkalu_text import _is_plausible_text_box
-from mangaclean.services.text_regions import compute_region_corner_radius, fit_region_to_bubble_shape, merge_text_candidates
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.core.text_cleaning import WHITE, restore_text
+from YuchiClean.services.cleaning_pipeline import prepare_text_selection
+from YuchiClean.services.ogkalu_text import _is_plausible_text_box
+from YuchiClean.services.text_regions import compute_region_corner_radius, fit_region_to_bubble_shape, merge_text_candidates
 
 
 class FpAndShapeTests(unittest.TestCase):

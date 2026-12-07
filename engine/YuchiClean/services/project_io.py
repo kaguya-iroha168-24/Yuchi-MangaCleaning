@@ -11,12 +11,12 @@ import struct
 import cv2
 import numpy as np
 
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.dialogue import Dialogue
-from mangaclean.core.composition import page_composition, typography_style
-from mangaclean.core.mask_processor import validate_mask, validate_image
-from mangaclean.core.bubble_review import REVIEW_DECISIONS, CANDIDATE_KINDS, CLEANING_STATES
-from mangaclean.core.region_graph import RegionGraph, image_digest
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.dialogue import Dialogue
+from YuchiClean.core.composition import page_composition, typography_style
+from YuchiClean.core.mask_processor import validate_mask, validate_image
+from YuchiClean.core.bubble_review import REVIEW_DECISIONS, CANDIDATE_KINDS, CLEANING_STATES
+from YuchiClean.core.region_graph import RegionGraph, image_digest
 
 
 def save_project(path, snapshot, overwrite=False, *, fast_raster=False, raster_cache=None):

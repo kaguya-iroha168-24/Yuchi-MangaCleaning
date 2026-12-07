@@ -3,10 +3,10 @@ from fastapi.testclient import TestClient
 import numpy as np
 
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.dialogue import Dialogue
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.services.manga_order import smart_split_text, sort_items_manga_rtl
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.dialogue import Dialogue
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.services.manga_order import smart_split_text, sort_items_manga_rtl
 
 
 class MangaOrderAlgorithmTests(unittest.TestCase):

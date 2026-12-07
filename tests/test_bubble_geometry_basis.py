@@ -3,10 +3,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,unittest
 import numpy as np
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph
-from mangaclean.services.bubble_geometry import reframe_bubble
-from mangaclean.services.project_io import save_project,load_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph
+from YuchiClean.services.bubble_geometry import reframe_bubble
+from YuchiClean.services.project_io import save_project,load_project
 
 class GeometryBasisTests(unittest.TestCase):
     def bubble(self):

@@ -11,10 +11,10 @@ import numpy as np
 
 from backend import main
 from backend.workflow import ScanRequest, _resolve_inpaint_method
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph
-from mangaclean.core.text_cleaning import NS, TELEA, restore_text
-from mangaclean.services.project_io import load_project, save_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph
+from YuchiClean.core.text_cleaning import NS, TELEA, restore_text
+from YuchiClean.services.project_io import load_project, save_project
 
 
 class AutomaticProcessingTests(unittest.TestCase):
@@ -281,9 +281,9 @@ class InpaintMethodForwardingTests(unittest.TestCase):
         self.assertEqual(ns_res.outside_changed_pixels, 0)
 
     def test_narrow_vertical_bubble_cleans_wide_word_without_touching_outline(self):
-        from mangaclean.core.bubble_detector import Bubble
-        from mangaclean.core.text_cleaning import WHITE
-        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+        from YuchiClean.core.bubble_detector import Bubble
+        from YuchiClean.core.text_cleaning import WHITE
+        from YuchiClean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
 
         page = np.full((240, 120, 3), 255, np.uint8)
         shape_full = np.zeros((210, 70), np.uint8)
@@ -310,9 +310,9 @@ class InpaintMethodForwardingTests(unittest.TestCase):
         self.assertTrue(np.all(thanks_band[safe_band] >= 240), f'Min gray left in THANKS band: {thanks_band[safe_band].min()}')
 
     def test_rect_box_cleans_tight_text_with_aa_halo_near_border_without_border_damage(self):
-        from mangaclean.core.bubble_detector import Bubble
-        from mangaclean.core.text_cleaning import WHITE
-        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+        from YuchiClean.core.bubble_detector import Bubble
+        from YuchiClean.core.text_cleaning import WHITE
+        from YuchiClean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
 
         page = np.full((190, 110, 3), 255, np.uint8)
         # 2px black rectangular frame: interior white sits at x=12..92, y=12..171
@@ -359,9 +359,9 @@ class InpaintMethodForwardingTests(unittest.TestCase):
         np.testing.assert_array_equal(result.image[30:32, 6:14], page[30:32, 6:14])
 
     def test_dense_multiline_narration_box_cleans_automatically_above_45_percent_mask_coverage(self):
-        from mangaclean.core.bubble_detector import Bubble
-        from mangaclean.core.text_cleaning import WHITE
-        from mangaclean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
+        from YuchiClean.core.bubble_detector import Bubble
+        from YuchiClean.core.text_cleaning import WHITE
+        from YuchiClean.services.cleaning_pipeline import automatic_clean_safety, execute, prepare_bubble
 
         page = np.full((220, 126, 3), 255, np.uint8)
         page[10:12, 10:116] = 0

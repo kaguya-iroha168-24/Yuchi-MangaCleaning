@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { Bubble, DocumentState, Job } from '../api';
 import type { ViewportController } from '../ui/viewport';
-import { MangaCleanLogo } from './MangaCleanIcons';
+import { MangaCleanLogo } from './YuchiCleanIcons';
 import { HfButton, HfKbd, HfSegmented, HfStatusChip } from './ui/HyperFlowControls';
 
 export type WorkspaceStage = 'clean' | 'translate' | 'typeset' | 'qa';

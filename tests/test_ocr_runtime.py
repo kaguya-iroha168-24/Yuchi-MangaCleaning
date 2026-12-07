@@ -6,7 +6,7 @@ from unittest import TestCase,main
 from unittest.mock import patch
 import sys,time
 import numpy as np
-from mangaclean.services import ocr
+from YuchiClean.services import ocr
 
 
 class OCRRuntimeTests(TestCase):

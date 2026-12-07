@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services.project_io import load_project
+from YuchiClean.services.project_io import load_project
 
 DIAG=Path(__file__).resolve().parents[2]/'Yuchi-Diagnostics/shima-junk-fn-20261029'
 FIXTURE=DIAG.parent/'mangaclean-tauri-ui07/cleaned-fixture-copy.mangaclean'

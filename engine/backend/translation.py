@@ -20,9 +20,9 @@ from pydantic import BaseModel
 import cv2
 
 from backend.workflow import bubble_text_rect
-from mangaclean.core.dialogue import manga_lettering, speech_lettering
-from mangaclean.core.region_graph import MAX_REGIONS
-from mangaclean.services.text_regions import TEXT_DETECTION_ORIGIN, split_dialogue_columns, text_layout_rect
+from YuchiClean.core.dialogue import manga_lettering, speech_lettering
+from YuchiClean.core.region_graph import MAX_REGIONS
+from YuchiClean.services.text_regions import TEXT_DETECTION_ORIGIN, split_dialogue_columns, text_layout_rect
 
 DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 _COMPACT_JSON_SEPARATORS = (',', ':')
@@ -325,7 +325,7 @@ def discover_gemini_models(key: str) -> list[str]:
 
 
 def _config_file_path() -> Path:
-    base = Path(os.getenv('LOCALAPPDATA') or os.path.expanduser('~')) / 'YuchiLabs' / 'MangaClean'
+    base = Path(os.getenv('LOCALAPPDATA') or os.path.expanduser('~')) / 'YuchiVersLabs' / 'YuchiClean'
     base.mkdir(parents=True, exist_ok=True)
     return base / 'translation_config.json'
 

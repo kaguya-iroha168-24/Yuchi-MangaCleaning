@@ -8,7 +8,7 @@ import tempfile
 import cv2
 import numpy as np
 
-from mangaclean.core.mask_processor import validate_image
+from YuchiClean.core.mask_processor import validate_image
 
 MAX_PIXELS = 24_000_000
 MAX_FILE_BYTES = 100 * 1024 * 1024

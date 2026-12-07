@@ -4,9 +4,9 @@ import unittest
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.services.project_io import save_project,load_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.services.project_io import save_project,load_project
 
 class BubbleGeometryAPI(unittest.TestCase):
     def setUp(self):

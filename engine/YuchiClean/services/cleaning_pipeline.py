@@ -7,10 +7,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 import cv2
 import numpy as np
-from mangaclean.core.bubble_review import repair_empty_mask
-from mangaclean.core.bubble_detector import effective_bubble_mask
-from mangaclean.core.mask_processor import validate_mask, dilate_mask
-from mangaclean.core.text_cleaning import selection_mask, selection_rect
+from YuchiClean.core.bubble_review import repair_empty_mask
+from YuchiClean.core.bubble_detector import effective_bubble_mask
+from YuchiClean.core.mask_processor import validate_mask, dilate_mask
+from YuchiClean.core.text_cleaning import selection_mask, selection_rect
 
 
 @dataclass

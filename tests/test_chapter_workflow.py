@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services import chapter as chapter_io
+from YuchiClean.services import chapter as chapter_io
 
 class ChapterWorkflow(unittest.TestCase):
     def setUp(self):

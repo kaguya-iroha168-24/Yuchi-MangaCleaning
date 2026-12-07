@@ -13,9 +13,9 @@ from fastapi import HTTPException, Request, UploadFile, Response
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
-from mangaclean.services.archive_io import ARCHIVE_CONTAINER_EXTS, extract_archive_pages
-from mangaclean.services.chapter import Chapter, chapter_manifest, natural_key
-from mangaclean.services.export_preflight import write_verified_image
+from YuchiClean.services.archive_io import ARCHIVE_CONTAINER_EXTS, extract_archive_pages
+from YuchiClean.services.chapter import Chapter, chapter_manifest, natural_key
+from YuchiClean.services.export_preflight import write_verified_image
 from backend.export_studio import (
     KritaOptions,
     MetadataOptions,

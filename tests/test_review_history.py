@@ -3,7 +3,7 @@ from unittest import TestCase,main as unittest_main
 import numpy as np
 from tests import test_ocr_g3 as ocr_fixture
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
+from YuchiClean.core.bubble_detector import Bubble
 
 
 class ReviewHistoryTests(TestCase):

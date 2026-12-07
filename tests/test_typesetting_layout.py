@@ -6,8 +6,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mangaclean.services import typesetting_render as renderer
-from mangaclean.core.dialogue import manga_lettering
+from YuchiClean.services import typesetting_render as renderer
+from YuchiClean.core.dialogue import manga_lettering
 from PIL import Image, ImageDraw
 
 
@@ -113,7 +113,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(before, mask.tobytes())
 
     def test_float_stroke_width_validates_and_renders(self):
-        from mangaclean.core.composition import typography_style
+        from YuchiClean.core.composition import typography_style
         self.assertEqual(typography_style({'stroke_width': 0.5}), {'stroke_width': 0.5})
         self.assertEqual(typography_style({'stroke_width': 3.5}), {'stroke_width': 3.5})
         values = self.dialogue(text='OUTLINE', width=240, height=120, size=28, auto_fit=False)
@@ -129,7 +129,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(' '.join(lines), text)
 
     def test_contour_aware_oval_uses_diamond_contour_and_stays_inside_mask(self):
-        from mangaclean.core.dialogue import speech_lettering
+        from YuchiClean.core.dialogue import speech_lettering
         w, h = 96, 200
         mask = Image.new('L', (w, h), 0)
         ImageDraw.Draw(mask).ellipse((3, 3, w - 4, h - 4), fill=255)
@@ -147,7 +147,7 @@ class LayoutTests(unittest.TestCase):
         self.assertFalse(any(a and not b for a, b in zip(ink, mask.tobytes())))
 
     def test_explicit_hyphen_and_narrow_edge_bubbles_fit_without_overflow(self):
-        from mangaclean.core.dialogue import speech_lettering
+        from YuchiClean.core.dialogue import speech_lettering
         # 1. Explicit hyphenated word in narrow oval (...SHI-MEJI-CHAN)
         w1, h1 = 64, 155
         m1 = Image.new('L', (w1, h1), 0)
@@ -175,7 +175,7 @@ class LayoutTests(unittest.TestCase):
         self.assertFalse(any(a and not b for a, b in zip(ink2, m2.tobytes())))
 
     def test_speech_lettering_defaults_use_upright_comic_bold(self):
-        from mangaclean.core.dialogue import speech_lettering
+        from YuchiClean.core.dialogue import speech_lettering
         spec = speech_lettering(96, 200, (1600, 1114))
         self.assertEqual(spec['family'], 'Komika Text Kaps')
         self.assertEqual(spec['weight'], 700)

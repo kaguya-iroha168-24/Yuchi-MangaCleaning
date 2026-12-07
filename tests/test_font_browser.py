@@ -6,8 +6,8 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PIL import Image
-from mangaclean.services import typesetting_render as renderer
-from mangaclean.services.font_catalog import REQUESTED, face
+from YuchiClean.services import typesetting_render as renderer
+from YuchiClean.services.font_catalog import REQUESTED, face
 
 
 class FontBrowserTests(unittest.TestCase):

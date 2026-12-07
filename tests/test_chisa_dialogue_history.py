@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.core.region_graph import RegionGraph
+from YuchiClean.core.region_graph import RegionGraph
 
 class ChisaDialogueHistoryTests(unittest.TestCase):
     def test_case_and_minimum_are_undone_together_without_touching_artwork(self):

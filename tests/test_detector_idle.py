@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from mangaclean.services import yuchi_process as detector
+from YuchiClean.services import yuchi_process as detector
 
 
 class DetectorIdleTests(TestCase):

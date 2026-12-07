@@ -22,10 +22,10 @@ from backend.translation import (
     TranslationError,
     discover_openai_models,
 )
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.region_graph import RegionGraph, TextRegion
-from mangaclean.services.chapter import Chapter
-from mangaclean.services.project_io import load_project, save_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.region_graph import RegionGraph, TextRegion
+from YuchiClean.services.chapter import Chapter
+from YuchiClean.services.project_io import load_project, save_project
 
 
 class GeminiTranslation(unittest.TestCase):

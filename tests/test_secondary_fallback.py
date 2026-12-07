@@ -9,9 +9,9 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.services.detection import DetectionBatch
-from mangaclean.services.detection_runtime import detect_with_fallback, DetectionCancelled
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.services.detection import DetectionBatch
+from YuchiClean.services.detection_runtime import detect_with_fallback, DetectionCancelled
 
 class SecondaryFallbackTests(TestCase):
     def setUp(self):
@@ -35,7 +35,7 @@ class SecondaryFallbackTests(TestCase):
 
     def test_timeout_and_exception_preserve_primary(self):
         for error in [TimeoutError('secondary timeout'),RuntimeError('secondary failed'),ValueError('invalid secondary result')]:
-            with self.subTest(error=type(error).__name__),patch('mangaclean.services.candidate_recovery.recover',side_effect=error):
+            with self.subTest(error=type(error).__name__),patch('YuchiClean.services.candidate_recovery.recover',side_effect=error):
                 result=self.run_scan();self.assert_primary(result)
                 self.assertEqual(result.metadata['automatic_recovery']['error_kind'],type(error).__name__)
 
@@ -45,11 +45,11 @@ class SecondaryFallbackTests(TestCase):
             batch.bubbles[0].rect=(0,0,10,20);batch.bubbles[0].text[:]=0
             batch.bubbles.append(deepcopy(batch.bubbles[0]));batch.metadata['nested']['value'].append(2)
             raise RuntimeError('failure after partial recovery')
-        with patch('mangaclean.services.candidate_recovery.recover',side_effect=corrupt):self.assert_primary(self.run_scan())
+        with patch('YuchiClean.services.candidate_recovery.recover',side_effect=corrupt):self.assert_primary(self.run_scan())
         self.assertEqual(self.primary.bubbles[0].id,identifier)
 
     def test_cancel_is_not_converted_to_success(self):
-        with patch('mangaclean.services.candidate_recovery.recover',side_effect=DetectionCancelled('cancel')):
+        with patch('YuchiClean.services.candidate_recovery.recover',side_effect=DetectionCancelled('cancel')):
             with self.assertRaises(DetectionCancelled):self.run_scan()
         self.assertNotIn('automatic_recovery',self.primary.metadata)
 
@@ -60,12 +60,12 @@ class SecondaryFallbackTests(TestCase):
                 self.cancel.set()
                 if fail:raise TimeoutError('cancel raced timeout')
                 return batch
-            with self.subTest(fail=fail),patch('mangaclean.services.candidate_recovery.recover',side_effect=finish):
+            with self.subTest(fail=fail),patch('YuchiClean.services.candidate_recovery.recover',side_effect=finish):
                 with self.assertRaises(DetectionCancelled):self.run_scan()
 
     def test_cancel_before_primary_runs_nothing(self):
         self.cancel.set()
-        with patch('mangaclean.services.candidate_recovery.recover') as recovery:
+        with patch('YuchiClean.services.candidate_recovery.recover') as recovery:
             with self.assertRaises(DetectionCancelled):self.run_scan()
             recovery.assert_not_called()
 
@@ -78,7 +78,7 @@ class SecondaryFallbackTests(TestCase):
             return self.primary if len(calls)==1 else DetectionBatch([],{'device':'cpu'})
         # min side must satisfy the unchanged experimental proposal policy.
         proposal.rect=(5,5,24,48)
-        with patch('mangaclean.services.candidate_recovery.detect_bubbles',return_value=[proposal]):
+        with patch('YuchiClean.services.candidate_recovery.detect_bubbles',return_value=[proposal]):
             result=detect_with_fallback('shima_v1',self.image,self.image,'cpu',self.cancel,runner=runner,recovery_enabled=True)
         self.assertEqual(len(calls),2)
         self.assertEqual([b.id for b in result.bubbles],[b.id for b in self.primary.bubbles])
@@ -86,14 +86,14 @@ class SecondaryFallbackTests(TestCase):
         self.assertNotIn('fallback_to_primary',result.metadata['automatic_recovery'])
 
     def test_standard_default_enters_isolated_recovery_without_test_flag(self):
-        with patch.dict(os.environ,{},clear=True),patch('mangaclean.services.candidate_recovery.recover',side_effect=lambda batch,*args:batch) as recovery:
+        with patch.dict(os.environ,{},clear=True),patch('YuchiClean.services.candidate_recovery.recover',side_effect=lambda batch,*args:batch) as recovery:
             result=detect_with_fallback('shima_v1',self.image,self.image,'cpu',self.cancel,runner=lambda *a,**kw:self.primary)
             recovery.assert_called_once()
             self.assertIsNot(result,self.primary)
             self.assertEqual([b.id for b in result.bubbles],[b.id for b in self.primary.bubbles])
 
     def test_explicit_primary_only_never_enters_recovery(self):
-        with patch.dict(os.environ,{},clear=True),patch('mangaclean.services.candidate_recovery.recover') as recovery:
+        with patch.dict(os.environ,{},clear=True),patch('YuchiClean.services.candidate_recovery.recover') as recovery:
             result=detect_with_fallback('shima_v1',self.image,self.image,'cpu',self.cancel,runner=lambda *a,**kw:self.primary,recovery_enabled=False)
             self.assertIs(result,self.primary);recovery.assert_not_called()
 
@@ -118,7 +118,7 @@ class SecondaryFallbackTests(TestCase):
                     return detect_with_fallback('shima_v1',args[1],args[2],'cpu',main.store.cancel,
                         runner=lambda *a,**kw:deepcopy(self.primary))
                 main.store.job={'id':'fault-job','status':'queued'}
-                with patch('backend.main.detect_with_fallback',side_effect=integrated),patch('mangaclean.services.candidate_recovery.recover',side_effect=recovery):
+                with patch('backend.main.detect_with_fallback',side_effect=integrated),patch('YuchiClean.services.candidate_recovery.recover',side_effect=recovery):
                     main.run_detect('fault-job',revision,doc.source.copy(),doc.working.copy(),'shima_v1','cpu')
                 self.assertEqual(main.store.job['status'],'cancelled' if condition=='cancel' else 'done')
                 self.assertTrue(np.array_equal(doc.source,self.image));self.assertTrue(np.array_equal(doc.working,self.image))

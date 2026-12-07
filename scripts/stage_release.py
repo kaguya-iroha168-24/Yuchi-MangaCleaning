@@ -39,7 +39,7 @@ def stage(resume=None):
     if not (ROOT/OGKALU_MODEL).is_file() or not (ROOT/OGKALU_LICENSE).is_file():
         raise SystemExit('Missing Ogkalu model or license in resources/models/ogkalu.')
     ignore=shutil.ignore_patterns('__pycache__','*.pyc','.cache','yuchivers_engine.pth')
-    for rel in ['engine/backend','engine/mangaclean','resources/configs','resources/models']:
+    for rel in ['engine/backend','engine/YuchiClean','resources/configs','resources/models']:
         shutil.copytree(ROOT/rel,app/rel,ignore=ignore,dirs_exist_ok=True,copy_function=copy_verified)
     (app/'scripts').mkdir(exist_ok=True)
     for name in ['yuchi_inference.py','ocr_inference.py','typesetting_worker.py','windows_ocr.ps1']:
@@ -68,7 +68,7 @@ def stage(resume=None):
     with (app/OGKALU_MODEL).open('rb') as stream:
         if hashlib.file_digest(stream,'sha256').hexdigest()!=OGKALU_SHA256:
             raise SystemExit('Staged Ogkalu model checksum mismatch.')
-    result=subprocess.run([str(python/'python.exe'),'-B','-I','-c','import fastapi,cv2,numpy,pydantic,onnxruntime,PIL.Image,sys; sys.path.insert(0,"runtime/app/engine"); from mangaclean.services.ogkalu_text import _session; _session(); print(sys.prefix)'],
+    result=subprocess.run([str(python/'python.exe'),'-B','-I','-c','import fastapi,cv2,numpy,pydantic,onnxruntime,PIL.Image,sys; sys.path.insert(0,"runtime/app/engine"); from YuchiClean.services.ogkalu_text import _session; _session(); print(sys.prefix)'],
                           cwd=target,capture_output=True,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:raise SystemExit(result.stderr)
     if Path(result.stdout.strip()).resolve()!=python.resolve():raise SystemExit('Staged Python did not resolve its own prefix.')

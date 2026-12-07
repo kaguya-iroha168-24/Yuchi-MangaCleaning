@@ -24,9 +24,9 @@ def child():
     import cv2,numpy as np,PySide6
     from PySide6.QtWidgets import QApplication
     from PySide6.QtGui import QTransform
-    from mangaclean.ui.main_window import MainWindow
-    from mangaclean.ui.theme import apply_theme
-    from mangaclean.services.project_io import load_project
+    from YuchiClean.ui.main_window import MainWindow
+    from YuchiClean.ui.theme import apply_theme
+    from YuchiClean.services.project_io import load_project
     app=QApplication([])
     app.setApplicationName('Yuchi Isolated Baseline Parity')
     app.setOrganizationName('YuchiParitySnapshot')

@@ -36,7 +36,7 @@ def main():
     assert after==OGKALU_SHA256
     models.append(dict(path=str(ogkalu),expected_sha256=OGKALU_SHA256,after_sha256=after,unchanged=True))
     backend_python=ROOT/'.venv-standalone/Scripts/python.exe'
-    probe=subprocess.run([str(backend_python),'-B','-I','-c','import onnxruntime,PIL.Image,sys; sys.path.insert(0,str(r"'+str(ROOT)+'")); from mangaclean.services.ogkalu_text import _session; _session()'],
+    probe=subprocess.run([str(backend_python),'-B','-I','-c','import onnxruntime,PIL.Image,sys; sys.path.insert(0,str(r"'+str(ROOT)+'")); from YuchiClean.services.ogkalu_text import _session; _session()'],
                          cwd=ROOT,capture_output=True,text=True)
     assert probe.returncode==0,probe.stderr
     preflight=dict(status='Blocked',validation_gate_passed=False,bundle_active=tauri['bundle']['active'],

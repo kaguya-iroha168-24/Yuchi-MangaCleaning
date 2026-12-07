@@ -7,7 +7,7 @@ import time
 import cv2,numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services.ocr import recognize,OCRCancelled,OCRUnavailable,WindowsOCRProvider,MangaOCRProvider
+from YuchiClean.services.ocr import recognize,OCRCancelled,OCRUnavailable,WindowsOCRProvider,MangaOCRProvider
 
 class OCRG3Tests(TestCase):
  def setUp(self):
@@ -44,7 +44,7 @@ class OCRG3Tests(TestCase):
  def test_timeout_stops_owned_worker_without_partial_proposal(self):
   from unittest.mock import MagicMock
   worker=MagicMock();worker.poll.return_value=None
-  with patch.object(MangaOCRProvider,'command',return_value=['unused']),patch('mangaclean.services.ocr.subprocess.Popen',return_value=worker),patch('mangaclean.services.ocr.time.monotonic',side_effect=[0,2]),patch('mangaclean.services.ocr.stop_process') as stop:
+  with patch.object(MangaOCRProvider,'command',return_value=['unused']),patch('YuchiClean.services.ocr.subprocess.Popen',return_value=worker),patch('YuchiClean.services.ocr.time.monotonic',side_effect=[0,2]),patch('YuchiClean.services.ocr.stop_process') as stop:
    self.assertRaises(OCRUnavailable,MangaOCRProvider().recognize,main.store.document.source,{'device':'cpu','timeout_seconds':1},Event())
    stop.assert_called_once_with(worker)
   self.assertNotIn('ocr',self.region.provenance);self.assertEqual(self.region.source_text,'manual')
@@ -53,7 +53,7 @@ class OCRG3Tests(TestCase):
   def started(*args,**kwargs):
    kwargs['stdout'].write('OCR stage: model loading\n');kwargs['stdout'].flush()
    worker=MagicMock();worker.poll.return_value=None;return worker
-  with patch.object(MangaOCRProvider,'command',return_value=['unused']),patch('mangaclean.services.ocr.subprocess.Popen',side_effect=started),patch('mangaclean.services.ocr.time.monotonic',side_effect=[0,0,0,0,2]),patch('mangaclean.services.ocr.time.sleep'),patch('mangaclean.services.ocr.stop_process'):
+  with patch.object(MangaOCRProvider,'command',return_value=['unused']),patch('YuchiClean.services.ocr.subprocess.Popen',side_effect=started),patch('YuchiClean.services.ocr.time.monotonic',side_effect=[0,0,0,0,2]),patch('YuchiClean.services.ocr.time.sleep'),patch('YuchiClean.services.ocr.stop_process'):
    self.assertRaisesRegex(OCRUnavailable,'model loading',MangaOCRProvider().recognize,main.store.document.source,{'device':'cpu','timeout_seconds':1},Event())
 
 if __name__=='__main__':unittest_main()

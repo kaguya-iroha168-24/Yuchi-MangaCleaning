@@ -12,9 +12,9 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 from backend import main
-from mangaclean.services import detection
-from mangaclean.services.detection_runtime import detect_with_fallback, DetectionCancelled
-from mangaclean.services.yuchi_process import DetectorUnavailable
+from YuchiClean.services import detection
+from YuchiClean.services.detection_runtime import detect_with_fallback, DetectionCancelled
+from YuchiClean.services.yuchi_process import DetectorUnavailable
 
 REPORT=Path(r'E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration\shima-parity')
 FIXTURE=Path('.cache/shima-parity/fixtures/page_009.png')

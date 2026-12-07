@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 import numpy as np
 
 from backend import main
-from mangaclean.core.bubble_detector import Bubble
-from mangaclean.core.dialogue import Dialogue
-from mangaclean.core.region_graph import RegionGraph
-from mangaclean.services.chapter import Chapter
-from mangaclean.services.project_io import load_project, save_project
+from YuchiClean.core.bubble_detector import Bubble
+from YuchiClean.core.dialogue import Dialogue
+from YuchiClean.core.region_graph import RegionGraph
+from YuchiClean.services.chapter import Chapter
+from YuchiClean.services.project_io import load_project, save_project
 
 
 class OptionalV4(unittest.TestCase):

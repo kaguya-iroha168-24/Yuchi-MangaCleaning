@@ -24,9 +24,9 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     from backend import main as backend
-    from mangaclean.services import chapter as module
+    from YuchiClean.services import chapter as module
     if args.chapter_module:
-        spec = importlib.util.spec_from_file_location('mangaclean.services.navigation_baseline', args.chapter_module)
+        spec = importlib.util.spec_from_file_location('YuchiClean.services.navigation_baseline', args.chapter_module)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     from fastapi.testclient import TestClient
