@@ -64,17 +64,29 @@ Cukup klik dua kali **`YuchiVers.lnk`** di root folder, atau jalankan **`YuchiVe
 - Tidak memerlukan terminal, Vite, atau Cargo saat dijalankan.
 - Pertahankan folder `runtime/` tetap berdampingan dengan `YuchiVers.exe`.
 
-### B. Mode Pengembangan (Development)
-1. Pastikan dependensi terpasang:
+### B. Mode Pengembangan (Development) & Setup Setelah `git clone`
+Repositori Git hanya berisi kode sumber (~9–11 MB) tanpa `node_modules`, `.venv-standalone`, atau bobot model di `resources/models/`, dan **`requirements.txt` tidak mengunduh PyTorch** (hanya backend FastAPI + ONNX Runtime).
+
+Setelah melakukan `git clone` ke folder baru, jalankan langkah berikut:
+1. **Install dependensi frontend (`node_modules`):**
    ```powershell
    npm install
+   ```
+2. **Buat virtual environment Python backend & install `requirements.txt` (tanpa PyTorch):**
+   ```powershell
+   python -m venv .venv-standalone
    .\.venv-standalone\Scripts\python.exe -m pip install -r requirements.txt
    ```
-2. Jalankan salah satu launcher:
+3. **Sediakan model ONNX lokal (`resources/models/`):**
+   Folder `resources/models/` (`lama`, `ogkalu`, `ppocr_v4_en`, ~129 MB) tidak di-commit ke Git. Salin folder `resources/models/` dari workspace utama ke hasil clone agar deteksi teks ONNX, PP-OCRv4, dan LaMa inpainting berjalan.
+4. *(Opsional jika pindah PC/lokasi)* Periksa path interpreter & checkpoint AI eksternal di `resources/configs/detection.json` (`Shima V1` / YOLO) dan `resources/configs/ocr.json` (`Manga OCR`).
+5. **Jalankan mode development:**
    ```powershell
    .\Start-YuchiVers-Dev.cmd
    ```
    Launcher akan mengarahkan `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, dan cache sementara ke `.cache/` lokal workspace lalu membuka jendela desktop Tauri.
+
+> **Estimasi ruang disk di hasil clone:** `git clone` saja ~11 MB · setelah `npm install` + `.venv-standalone` + `resources/models` ~540 MB · jika ditambah kompilasi penuh Rust (`src-tauri/target`) ~2,1 GB.
 
 ---
 
