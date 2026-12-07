@@ -3,97 +3,93 @@
 **Local-first Desktop Studio for Manga Cleaning, Digital Image Processing, and Scanlation**  
 Created by **Bagas**
 
-YuchiVers adalah aplikasi desktop Windows berbasis **Tauri 2 + React 19 + TypeScript + FastAPI (Python) + ONNX Runtime** yang dirancang untuk membersihkan, mengekstrak, menerjemahkan, dan menata ulang teks pada halaman manga secara cepat, presisi, dan mengutamakan pemrosesan lokal (*local-first*).
+YuchiVers adalah aplikasi desktop Windows berbasis **Tauri 2 + React 19 + TypeScript + FastAPI (Python) + ONNX Runtime** untuk membersihkan teks, melakukan OCR, menerjemahkan, dan menata ulang tipografi halaman manga secara lokal (*local-first*).
+
+---
+
+## Quick Start (Setelah `git clone`)
+
+### Prasyarat
+- **Windows 10/11** (dengan WebView2 Runtime)
+- **Git for Windows** (dengan **Git LFS** aktif)
+- **Node.js 20+** & **Python 3.12**
+- **Rust (`rustup` + `cargo`)** & **Microsoft C++ Build Tools** (MSVC)
+
+### 1. Clone Repositori
+```powershell
+git clone https://github.com/kaguya-iroha168-24/Yuchi-MangaCleaning.git
+cd Yuchi-MangaCleaning
+```
+> Model ONNX lokal di `resources/models/` (`LaMa`, `Ogkalu`, `PP-OCRv4`) **otomatis ikut ter-download** lewat Git LFS (~140 MB). **`requirements.txt` tidak mengunduh PyTorch.**
+
+### 2. Install Dependensi
+```powershell
+# Frontend
+npm install
+
+# Backend Python (CPU FastAPI + ONNX Runtime, tanpa PyTorch)
+python -m venv .venv-standalone
+.\.venv-standalone\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### 3. Jalankan Aplikasi
+Pilih salah satu cara berikut:
+
+- **Mode Development (langsung buka + hot-reload):**
+  ```powershell
+  .\Start-YuchiVers-Dev.cmd
+  ```
+- **Compile & Jalankan `.exe` Release (tanpa terminal):**
+  ```powershell
+  npm run tauri build -- --no-bundle
+  ```
+  Setelah selesai, langsung klik dua kali **`src-tauri\target\release\YuchiVers.exe`**.
+- **Build Paket Rilis Ter-stage (`releases/` + `YuchiVers.lnk`):**
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
+  ```
+
+> **Privasi API Key:** API key (Gemini / OpenAI / DeepSeek) tidak pernah disimpan di repositori Git. Pengaturan disimpan lokal di `%LOCALAPPDATA%\YuchiLabs\MangaClean` pada masing-masing PC.
 
 ---
 
 ## Fitur Utama
 
-### 1. Pengolahan Citra Digital (100% Lokal / Offline)
-- **Deteksi Balon & Teks Otomatis:**
-  - **Shima V1 (YOLO)** untuk deteksi balon percakapan (*speech bubble*) dan teks bebas/narasi.
-  - **Ogkalu ONNX (`detector-v4-s_int8`)** untuk mode *Text only* dan isolasi huruf di dalam balon.
-  - **OpenCV fallback** apabila akselerasi GPU tidak tersedia.
-- **Masking & Inpainting Presisi:**
-  - **LaMa ONNX** lokal untuk rekonstruksi arsiran (*screentone*) dan efek suara (SFX).
-  - **OpenCV (Telea / Navier-Stokes)** dan *White Fill* untuk balon bersih.
-  - Alat koreksi interaktif: **Spot Brush**, **Bubble Touch-up (`W`)**, **Kotak Manual (`L`)**, **Mask Eraser (`E`)**, mode inspeksi **Raw / Mask / Clean / Final**, serta **Undo/Redo** penuh.
-
-### 2. OCR, Terjemahan & Manual Bridge
-- **OCR Lokal:** **Manga OCR** (Jepang), **PP-OCRv4 English** (`det + rec` via ONNX Runtime dengan pra-pemrosesan balon gelap & pembersihan tepi), serta **Windows OCR** sebagai fallback.
-- **Terjemahan API:** Mendukung **Gemini**, **OpenAI**, dan **DeepSeek** dengan preset gaya bahasa, editor prompt kustom, dan penguji kalimat langsung.
-- **Manual Bridge (`.txt`):** Jalur alternatif *copy-paste* berbasis ID stabil (`[P01-B01]`) untuk halaman aktif atau seluruh chapter saat kuota API habis, lengkap dengan *import* balik dan *Undo* satu klik.
-
-### 3. Tipografi, Manajemen Chapter & Ekspor
-- **Live Typesetting:** Auto-Fit teks di dalam balon, 5 slot preset tipografi, dukungan unggah font `.ttf`/`.otf`, dan pratinjau langsung di kanvas.
-- **Alur Kerja Multi-Halaman:** Buka berkas tunggal, folder chapter, arsip **`.cbz` / `.pdf`**, atau proyek **`.mangaclean`**.
-- **Ekspor Resolusi Asli:** Flat **`.png` / `.jpg`**, paket **`.cbz` / `.pdf` / `.zip`**, serta file berlapis untuk editor eksternal (**Krita `.ora`** & **Layered `.psd`**).
+- **Pengolahan Citra Digital (100% Lokal / Offline):**
+  - Deteksi balon & teks otomatis: **Ogkalu ONNX (`detector-v4-s_int8`)**, **OpenCV fallback**, dan dukungan opsional **Shima V1 (YOLO)**.
+  - Inpainting & masking presisi: **LaMa ONNX** lokal, **OpenCV (Telea / Navier-Stokes)**, *White Fill*, serta alat koreksi interaktif (**Spot Brush**, **Bubble Touch-up `W`**, **Kotak Manual `L`**, **Mask Eraser `E`**, **Raw / Mask / Clean / Final**, **Undo/Redo**).
+- **OCR, Terjemahan & Manual Bridge:**
+  - OCR lokal: **PP-OCRv4 English (ONNX)**, **Windows OCR**, dan dukungan opsional **Manga OCR**.
+  - Terjemahan API (**Gemini**, **OpenAI**, **DeepSeek**) + **Manual Bridge (`.txt`)** berbasis ID stabil `[P01-B01]` untuk *copy-paste* tanpa API.
+- **Tipografi, Chapter & Ekspor Resolusi Asli:**
+  - *Live Typesetting* (Auto-Fit, 5 preset, font `.ttf`/`.otf`), dukungan berkas tunggal / folder / **`.cbz` / `.pdf` / `.mangaclean`**, serta ekspor **`.png` / `.jpg` / `.cbz` / `.pdf` / `.zip` / Krita `.ora` / Layered `.psd`**.
 
 ---
 
-## Arsitektur & Struktur Folder
+## Struktur Folder
 
 ```text
-Yuchi Labs Tauri/
-├─ src/                     # Frontend React 19 + TypeScript + Vite 7 (Home v3, Settings, Canvas, Inspector)
-├─ src-tauri/               # Desktop shell Rust (Tauri 2: window lifecycle, IPC, backend launcher)
-├─ engine/                  # Mesin backend Python (ditambahkan ke PYTHONPATH)
-│  ├─ backend/              # Server FastAPI + Uvicorn (routes, workflow, telemetry, translation, export)
-│  └─ mangaclean/           # Modul inti PCD (core inpainting/masking & services deteksi/OCR/typesetting)
-├─ resources/               # Aset & bobot model lokal
-│  ├─ models/               # Model ONNX lokal (lama, ogkalu, ppocr_v4_en) — otomatis ikut ter-clone (Git LFS untuk LaMa)
-│  ├─ configs/              # Konfigurasi lokal (ocr.json, detection.json)
-│  └─ assets/               # Ikon & aset pendukung proyek
-├─ scripts/                 # Worker inferensi terisolasi & skrip build/staging rilis Windows
-├─ tests/                   # 129 unit test frontend (Node) + unit test backend (Python unittest)
-├─ docs/                    # Dokumentasi proyek
-│  ├─ design/               # PRD & spesifikasi UI (Home v3, Settings, Manual Bridge)
-│  └─ papers/               # Dokumen akademik Pengolahan Citra Digital
-├─ releases/                # Paket rilis desktop lokal siap pakai (YuchiVers.exe)
-├─ outputs/                 # Output runtime lokal (exports/ & projects/)
-├─ YuchiVers.lnk            # Shortcut cepat ke YuchiVers.exe terbaru
-└─ Start-YuchiVers-Dev.cmd  # Launcher mode pengembangan
+├─ src/               # Frontend React 19 + TypeScript + Vite 7 (Graphite Night + Calm Blue UI)
+├─ src-tauri/         # Desktop shell Rust (Tauri 2 → YuchiVers.exe)
+├─ engine/            # Backend Python
+│  ├─ backend/        # FastAPI + Uvicorn (API, workflow, translation, export)
+│  └─ mangaclean/     # Inti PCD (inpainting, masking, deteksi, OCR, typesetting)
+├─ resources/         # Aset & bobot model lokal
+│  ├─ models/         # Model ONNX lokal (lama, ogkalu, ppocr_v4_en)
+│  ├─ configs/        # Konfigurasi lokal (detection.json, ocr.json)
+│  └─ assets/         # Aset pendukung
+├─ scripts/           # Skrip dev, build/staging rilis, dan worker inferensi
+├─ tests/             # 129 unit test frontend (Node) + unit test backend (Python)
+├─ docs/              # PRD, spesifikasi desain UI, dan dokumen PCD
+└─ Start-YuchiVers-Dev.cmd
 ```
 
 ---
 
-## Cara Menjalankan
-
-### A. Menjalankan Rilis Lokal (Siap Pakai)
-Cukup klik dua kali **`YuchiVers.lnk`** di root folder, atau jalankan **`YuchiVers.exe`** di dalam folder rilis yang tercatat pada `.cache/latest-release.json`.
-- Tidak memerlukan terminal, Vite, atau Cargo saat dijalankan.
-- Pertahankan folder `runtime/` tetap berdampingan dengan `YuchiVers.exe`.
-
-### B. Mode Pengembangan (Development) & Setup Setelah `git clone`
-Repositori Git sudah menyertakan kode sumber dan model ONNX lokal di `resources/models/` (`lama_manga.onnx` via Git LFS, otomatis ikut ter-download saat `git clone` di Git for Windows). `node_modules` dan `.venv-standalone` tetap di-install setelah clone, dan **`requirements.txt` tidak mengunduh PyTorch** (hanya backend FastAPI + ONNX Runtime).
-
-Setelah melakukan `git clone` ke folder baru, jalankan langkah berikut:
-1. **Install dependensi frontend (`node_modules`):**
-   ```powershell
-   npm install
-   ```
-2. **Buat virtual environment Python backend & install `requirements.txt` (tanpa PyTorch):**
-   ```powershell
-   python -m venv .venv-standalone
-   .\.venv-standalone\Scripts\python.exe -m pip install -r requirements.txt
-   ```
-3. *(Opsional jika pindah PC/lokasi)* Periksa path interpreter & checkpoint AI eksternal di `resources/configs/detection.json` (`Shima V1` / YOLO) dan `resources/configs/ocr.json` (`Manga OCR`).
-4. **Jalankan mode development:**
-   ```powershell
-   .\Start-YuchiVers-Dev.cmd
-   ```
-   Launcher akan mengarahkan `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, dan cache sementara ke `.cache/` lokal workspace lalu membuka jendela desktop Tauri.
-
-> **Estimasi ruang disk di hasil clone:** `git clone` (termasuk `resources/models/`) ~140 MB · setelah `npm install` + `.venv-standalone` ~540 MB · jika ditambah kompilasi penuh Rust (`src-tauri/target`) ~2,1 GB.
-
----
-
-## Pengujian & Verifikasi
-
-Jalankan perintah berikut dari root workspace:
+## Verifikasi & Pengujian
 
 ```powershell
-# 1. TypeScript check & production frontend build
+# 1. TypeScript check & production build
 npm run build
 
 # 2. Frontend unit tests (129 tests)
@@ -105,24 +101,8 @@ node --experimental-vm-modules --test tests/*.test.mjs
 
 ---
 
-## Build & Staging Rilis Desktop
-
-Untuk mem-build ulang `YuchiVers.exe` dan memperbarui `YuchiVers.lnk`:
-
-```powershell
-# Build Rust + Frontend + stage rilis baru ke releases/
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
-
-# Stage ulang tanpa kompilasi Rust ulang
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -SkipBuild
-```
-
-> **Catatan Rilis Lokal:** Paket di `releases/` adalah *local-machine release* yang menyertakan runtime Python API dan model ONNX lokal (`resources/models/`), sementara interpreter/checkpoint eksternal yang tercantum di `RELEASE_MANIFEST.json` tetap diakses secara *read-only*. Informasi lisensi komponen pihak ketiga tersedia di [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md).
-
----
-
 ## Penulis & Lisensi
 
 - **Author:** Bagas
 - **Proyek:** YuchiVers (Tauri Desktop Studio)
-- Lihat [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md) untuk atribusi pustaka & model pihak ketiga.
+- Atribusi pustaka & model pihak ketiga tersedia di [THIRD_PARTY_SOURCE.md](THIRD_PARTY_SOURCE.md).
