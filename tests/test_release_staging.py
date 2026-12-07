@@ -22,7 +22,7 @@ class ResumeStaging(unittest.TestCase):
             self.assertEqual(target.read_bytes(),b'correct')
 
     def test_resume_cannot_target_source_or_protected_folders(self):
-        for path in [ROOT,ROOT.parent/'Yuchi Labs',ROOT/'releases']:
+        for path in [ROOT,ROOT.parent/'Yuchi Labs',ROOT/'src']:
             with self.assertRaises(SystemExit):staging.stage(path)
 
 if __name__=='__main__':unittest.main()

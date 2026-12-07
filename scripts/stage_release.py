@@ -30,11 +30,12 @@ def copy_verified(source, destination):
 
 def stage(resume=None):
     if not SOURCE.is_file():raise SystemExit('Build the release executable first.')
-    target=Path(resume).resolve() if resume else ROOT/'releases'/('local-'+datetime.now().strftime('%Y%m%d-%H%M%S'))
-    if target.parent != (ROOT/'releases').resolve():raise SystemExit('Staging must stay inside the releases directory.')
-    target.mkdir(parents=True,exist_ok=bool(resume))
+    releases_root=(ROOT/'releases').resolve()
+    target=Path(resume).resolve() if resume else releases_root
+    if target != releases_root and target.parent != releases_root:raise SystemExit('Staging must stay inside the releases directory.')
+    target.mkdir(parents=True,exist_ok=True)
     app=target/'runtime/app';python=target/'runtime/python'
-    app.mkdir(parents=True,exist_ok=bool(resume));python.mkdir(exist_ok=bool(resume))
+    app.mkdir(parents=True,exist_ok=True);python.mkdir(parents=True,exist_ok=True)
     if not (ROOT/OGKALU_MODEL).is_file() or not (ROOT/OGKALU_LICENSE).is_file():
         raise SystemExit('Missing Ogkalu model or license in resources/models/ogkalu.')
     ignore=shutil.ignore_patterns('__pycache__','*.pyc','.cache','yuchivers_engine.pth')
@@ -82,6 +83,7 @@ def stage(resume=None):
                   note='No build tools, Vite or source workspace required at launch. Existing external AI interpreters/models still required. Not cleared for redistribution.')
     (target/'RELEASE_MANIFEST.json').write_text(json.dumps(manifest,indent=2))
     (target/'READ-ME-FIRST.txt').write_text('YuchiVers LOCAL RELEASE\nDouble-click YuchiVers.exe. Keep runtime beside it.\nNo terminal/build/dev server is needed at launch.\nAI model/interpreter locations in RELEASE_MANIFEST.json must remain available.\nThis is a local-machine release, NOT a standalone installer for another PC.\nNo system installation or environment modification was performed.\n',encoding='utf-8')
+    (ROOT/'.cache').mkdir(exist_ok=True)
     (ROOT/'.cache/latest-release.json').write_text(json.dumps(dict(directory=str(target),executable=str(target/'YuchiVers.exe'),bytes=manifest['totalBytes']),indent=2))
     print(json.dumps(dict(directory=str(target),bytes=manifest['totalBytes'],standalone=False)))
 

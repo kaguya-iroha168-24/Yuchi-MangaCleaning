@@ -17,8 +17,8 @@ YuchiVers adalah aplikasi desktop Windows berbasis **Tauri 2 + React 19 + TypeSc
 
 ### 1. Clone Repositori
 ```powershell
-git clone https://github.com/kaguya-iroha168-24/Yuchi-MangaCleaning.git
-cd Yuchi-MangaCleaning
+git clone https://github.com/kaguya-iroha168-24/YuchiVers.git
+cd YuchiVers
 ```
 > Model ONNX lokal di `resources/models/` (`LaMa`, `Ogkalu`, `PP-OCRv4`) **otomatis ikut ter-download** lewat Git LFS (~140 MB). **`requirements.txt` tidak mengunduh PyTorch.**
 
@@ -44,7 +44,7 @@ Pilih salah satu cara berikut:
   npm run tauri build -- --no-bundle
   ```
   Setelah selesai, langsung klik dua kali **`src-tauri\target\release\YuchiVers.exe`**.
-- **Build Paket Rilis Ter-stage (`releases/` + `YuchiVers.lnk`):**
+- **Build Paket Rilis Ter-stage (`releases\YuchiVers.exe` + `YuchiVers.lnk`):**
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
   ```
