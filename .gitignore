@@ -19,7 +19,6 @@ MangaClean.lnk
 YuchiVers.lnk
 *.lnk
 models/
-resources/models/
 replica-skill-main/
 .agents/
 skills-lock.json
