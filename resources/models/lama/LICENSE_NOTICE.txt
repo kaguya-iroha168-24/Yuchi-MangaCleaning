@@ -1,0 +1,6 @@
+LaMa Inpainting ONNX Model (lama_manga.onnx)
+============================================
+Base Architecture: Resolution-robust Large Mask Inpainting with Fast Fourier Convolutions (LaMa)
+Primary Authors: Roman Suvorov, Elizaveta Logacheva, Anton Mashikhin, et al. (Samsung AI Center)
+Upstream Repository: https://github.com/advimman/lama
+License: Apache License 2.0

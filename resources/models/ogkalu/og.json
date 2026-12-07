@@ -1,0 +1,8 @@
+{
+  "name": "og",
+  "repo": "ogkalu/comic-text-and-bubble-detector",
+  "sha": "16e8a622f91fabc6b5b65c96d32d1183f8843546",
+  "file": "detector-v4-s_int8.onnx",
+  "size": 11120765,
+  "sha256": "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79"
+}
