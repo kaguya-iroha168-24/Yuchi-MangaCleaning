@@ -13,7 +13,7 @@ import sys
 import argparse
 
 ROOT=Path(__file__).resolve().parents[1]
-SOURCE=ROOT/'src-tauri/target/release/yuchi-labs-tauri.exe'
+SOURCE=ROOT/'src-tauri/target/release/YuchiVers.exe'
 OGKALU_MODEL=Path('resources/models/ogkalu/detector-v4-s_int8.onnx')
 OGKALU_LICENSE=Path('resources/models/ogkalu/LICENSE.txt')
 OGKALU_SHA256='5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79'

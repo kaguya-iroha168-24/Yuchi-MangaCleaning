@@ -118,18 +118,30 @@ fn query_system_ram_gb() -> (f64, f64, i64) {
 }
 
 fn workspace() -> Result<PathBuf, String> {
-    #[cfg(debug_assertions)]
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("Workspace path unavailable")?
-        .to_path_buf();
-    #[cfg(not(debug_assertions))]
-    let root = std::env::current_exe().map_err(|error| error.to_string())?
-        .parent().ok_or("Application directory unavailable")?.join("runtime/app");
-    if !root.join("engine/backend/main.py").is_file() {
-        return Err("Application backend is missing. Keep the runtime folder beside the executable.".into());
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let staged = exe_dir.join("runtime/app");
+            if staged.join("engine/backend/main.py").is_file() {
+                return Ok(staged);
+            }
+            for ancestor in exe_dir.ancestors() {
+                if ancestor.join("engine/backend/main.py").is_file() {
+                    return Ok(ancestor.to_path_buf());
+                }
+            }
+        }
     }
-    Ok(root)
+    #[cfg(debug_assertions)]
+    {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("Workspace path unavailable")?
+            .to_path_buf();
+        if root.join("engine/backend/main.py").is_file() {
+            return Ok(root);
+        }
+    }
+    Err("Application backend is missing. Keep the runtime folder beside the executable or run inside the workspace.".into())
 }
 
 fn health(port: u16, token: &str) -> bool {
@@ -210,13 +222,16 @@ fn ensure_backend_process(state: &BackendState, origin: Option<&str>) -> Result<
         *guard = None;
     }
     let root = workspace()?;
-    #[cfg(debug_assertions)]
-    let python = root.join(".venv-standalone/Scripts/python.exe");
-    #[cfg(not(debug_assertions))]
-    let python = root.parent().ok_or("Runtime directory unavailable")?.join("python/python.exe");
-    if !python.is_file() {
-        return Err("Python environment missing. Run setup first in the Tauri workspace.".into());
+    let mut python_candidates = Vec::new();
+    if let Some(parent) = root.parent() {
+        python_candidates.push(parent.join("python/python.exe"));
     }
+    python_candidates.push(root.join(".venv-standalone/Scripts/python.exe"));
+    python_candidates.push(root.join(".venv/Scripts/python.exe"));
+    let python = python_candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| "Python environment missing. Run setup first in the Tauri workspace.".to_string())?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| error.to_string())?;
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     drop(listener);

@@ -4,7 +4,7 @@ $workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $reportDirectory = 'E:\BagassZx\Yuchi-Diagnostics\mangaclean-tauri-migration\realworld-20261028'
 $inventory = @(Get-CimInstance Win32_Process)
 $roots = @($inventory | Where-Object {
-    $_.Name -eq 'yuchi-labs-tauri.exe' -or
+    $_.Name -eq 'YuchiVers.exe' -or $_.Name -eq 'yuchi-labs-tauri.exe' -or
     ($_.Name -eq 'python.exe' -and $_.CommandLine -like '*realworld-20261028\pyside-original-copy\main.py*' -and
      $_.CommandLine -like '*DemoClean*')
 })

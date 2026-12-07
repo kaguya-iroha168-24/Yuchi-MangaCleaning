@@ -40,8 +40,8 @@ def main():
                          cwd=ROOT,capture_output=True,text=True)
     assert probe.returncode==0,probe.stderr
     preflight=dict(status='Blocked',validation_gate_passed=False,bundle_active=tauri['bundle']['active'],
-        development_exe=str(ROOT/'src-tauri/target/debug/yuchi-labs-tauri.exe'),
-        development_exe_exists=(ROOT/'src-tauri/target/debug/yuchi-labs-tauri.exe').is_file(),
+        development_exe=str(ROOT/'src-tauri/target/debug/YuchiVers.exe'),
+        development_exe_exists=(ROOT/'src-tauri/target/debug/YuchiVers.exe').is_file(),
         bundled_sidecars=tauri['bundle'].get('externalBin',[]),
         backend_python=str(ROOT/'.venv-standalone/Scripts/python.exe'),
         venv_base_configuration=(ROOT/'.venv-standalone/pyvenv.cfg').read_text(encoding='utf-8'),

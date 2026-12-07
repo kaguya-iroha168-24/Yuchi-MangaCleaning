@@ -4,6 +4,11 @@ version = "0.1.0"
 description = "YuchiVers desktop shell"
 authors = ["Bagas"]
 edition = "2021"
+default-run = "YuchiVers"
+
+[[bin]]
+name = "YuchiVers"
+path = "src/main.rs"
 
 [features]
 default = ["custom-protocol"]
