@@ -50,6 +50,13 @@ Pilih salah satu cara berikut:
   ```
 
 > **Privasi API Key:** API key (Gemini / OpenAI / DeepSeek) tidak pernah disimpan di repositori Git. Pengaturan disimpan lokal di `%LOCALAPPDATA%\YuchiLabs\MangaClean` pada masing-masing PC.
+>
+> **Estimasi Ruang Disk & Pembersihan Cache Rust:**
+> - `git clone` (termasuk model ONNX): **~260 MB** · setelah `npm install` + `.venv-standalone`: **~700 MB**.
+> - Kompilasi Rust menyimpan cache besar di `src-tauri/target/` (`release` **~1,6 GB**, `debug` **~3,1 GB**). Jika sudah selesai build rilis (`releases/`), cache compile dapat dihapus kapan saja untuk menghemat ruang disk:
+>   ```powershell
+>   cargo clean --manifest-path src-tauri\Cargo.toml
+>   ```
 
 ---
 
