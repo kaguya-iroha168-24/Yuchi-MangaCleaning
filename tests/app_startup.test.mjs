@@ -144,7 +144,7 @@ test('actual App renders the Yuchi Hyper-Flow Home Hub before any page is opened
 test('App renders Style-only Typography Inspector + OnCanvasHud in Typeset stage without duplicate translation box', async () => {
   const appCode = ts.transpileModule(await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-  async function renderWorkspace({ mode = 'bubble', selectedBubbles = [], dialogues = [], selectedDialogueId = null, activeLayer = null, activeTextId = null } = {}) {
+  async function renderWorkspace({ mode = 'bubble', stage = 'typeset', selectedBubbles = [], dialogues = [], selectedDialogueId = null, activeLayer = null, activeTextId = null } = {}) {
     let callIndex = 0;
     const doc = {
       pageId: 'page-1', revision: 1, width: 800, height: 1200, sourceName: 'page_001.png', dirty: false, savedPath: null,
@@ -170,6 +170,7 @@ test('App renders Style-only Typography Inspector + OnCanvasHud in Typeset stage
         if (idx === 29) return [new Set(selectedBubbles), () => {}]; // selected
         if (idx === 39) return ['workspace', () => {}]; // activeView
         if (idx === 59) return [activeTextId, () => {}]; // activeTextId
+        if (value === 'clean') return [stage, () => {}]; // workspace stage
         return [value, () => {}];
       },
     };

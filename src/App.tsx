@@ -240,7 +240,7 @@ export default function App() {
   const [healBrushMode, setHealBrushMode] = useState<'add' | 'erase'>('add');
   const [healEngineMode, setHealEngineMode] = useState<'auto' | 'local' | 'ai'>('auto');
   const [maskUrl, setMaskUrl] = useState<string | null>(null);
-  const [pcdStage, setPcdStage] = useState<PcdStage>('final');
+  const [pcdStage, setPcdStage] = useState<PcdStage>('cleaned');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [layerOpacity, setLayerOpacity] = useState({ typeset: 100, mask: 60, working: 100, original: 100 });
   const [, setHealingMode] = useState<HealingToolMode>('ai-brush');
@@ -272,7 +272,7 @@ export default function App() {
   const [manualDraft, setManualDraft] = useState('');
   const workspaceDragDepthRef = useRef(0);
   const [workspaceDropZone, setWorkspaceDropZone] = useState<'canvas' | 'pagestrip' | null>(null);
-  const [stage, setStage] = useState<WorkspaceStage>('typeset');
+  const [stage, setStage] = useState<WorkspaceStage>('clean');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [brushHardness, setBrushHardness] = useState(85);
   const [zenCollapse, setZenCollapse] = useState(false);
@@ -775,6 +775,9 @@ export default function App() {
         if (!append) setDetectAll(false);
         setTool('select');
         viewport.reset();
+        setStage('clean');
+        setPcdStage('cleaned');
+        viewport.update({ mode: 'onion', peek: false });
         setActiveView('workspace');
       });
     }, openingProject ? 'Opening project…' : `Importing ${files.length} images…`);
