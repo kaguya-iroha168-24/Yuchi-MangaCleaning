@@ -59,8 +59,9 @@ def stage(resume=None):
     ocr=json.loads((app/'resources/configs/ocr.json').read_text())
     external={'detector_python':detection['inference_python'],'shima_checkpoint':detection['shima_v1']['checkpoint'],
               'ocr_and_renderer_python':ocr['python'],'japanese_model':ocr['model_directory']}
-    for path in external.values():
-        if not Path(path).exists():raise SystemExit('Missing local prerequisite: '+path)
+    missing_external = [k for k, path in external.items() if not Path(path).exists()]
+    if missing_external:
+        print('Note: optional external AI prerequisites not present on this machine (fallback ONNX/OpenCV/Windows OCR will be used):', ', '.join(missing_external))
     if not (app/OGKALU_MODEL).is_file() or not (app/OGKALU_LICENSE).is_file():
         raise SystemExit('Staged Ogkalu model or Apache-2.0 license is missing.')
     with (app/OGKALU_MODEL).open('rb') as stream:

@@ -37,15 +37,19 @@ if (-not (Test-Path -LiteralPath $configPath) -or (Get-Content -LiteralPath $con
     [System.IO.File]::WriteAllText($configPath, $config)
 }
 
-$env:CARGO_HOME = Join-Path $cache 'cargo'
-$env:RUSTUP_HOME = Join-Path $cache 'rustup'
+$localCargo = Join-Path $cache 'cargo'
+$localRustup = Join-Path $cache 'rustup'
+if (Test-Path -LiteralPath (Join-Path $localCargo 'bin\cargo.exe')) {
+    $env:CARGO_HOME = $localCargo
+    $env:RUSTUP_HOME = $localRustup
+    $env:PATH = (Join-Path $localCargo 'bin') + ';' + $env:PATH
+}
 $env:CARGO_TARGET_DIR = Join-Path $workspace 'src-tauri\target'
 $env:npm_config_cache = Join-Path $cache 'npm'
 $env:PIP_CACHE_DIR = Join-Path $cache 'pip'
 $env:TEMP = $temp
 $env:TMP = $temp
 $env:YUCHI_DEV_PORT = [string]$port
-$env:PATH = (Join-Path $env:CARGO_HOME 'bin') + ';' + $env:PATH
 
 Write-Output "YuchiVers Tauri frontend: http://127.0.0.1:$port"
 if ($DryRun) { exit 0 }

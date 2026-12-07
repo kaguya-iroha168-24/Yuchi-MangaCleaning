@@ -3,15 +3,25 @@ $ErrorActionPreference = 'Stop'
 $releaseWorkspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $releaseWorkspace
 # Child process only: reuse the same existing toolchain/cache as development.
-$env:CARGO_HOME = Join-Path $releaseWorkspace '.cache\cargo'
-$env:RUSTUP_HOME = Join-Path $releaseWorkspace '.cache\rustup'
+$localCargo = Join-Path $releaseWorkspace '.cache\cargo'
+$localRustup = Join-Path $releaseWorkspace '.cache\rustup'
+$useOfflineCargo = Test-Path -LiteralPath (Join-Path $localCargo 'bin\cargo.exe')
+if ($useOfflineCargo) {
+    $env:CARGO_HOME = $localCargo
+    $env:RUSTUP_HOME = $localRustup
+    $env:PATH = (Join-Path $localCargo 'bin') + ';' + $env:PATH
+}
 $env:CARGO_TARGET_DIR = Join-Path $releaseWorkspace 'src-tauri\target'
 $env:npm_config_cache = Join-Path $releaseWorkspace '.cache\npm'
 $env:TEMP = Join-Path $releaseWorkspace '.cache\tmp'
 $env:TMP = $env:TEMP
-$env:PATH = (Join-Path $env:CARGO_HOME 'bin') + ';' + $env:PATH
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 if (-not $SkipBuild) {
-    & npm.cmd run tauri build -- --no-bundle -- --offline
+    if ($useOfflineCargo) {
+        & npm.cmd run tauri build -- --no-bundle -- --offline
+    } else {
+        & npm.cmd run tauri build -- --no-bundle
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed. No installation was attempted.' }
 }
 $stageArguments = @('-B', (Join-Path $PSScriptRoot 'stage_release.py'))
