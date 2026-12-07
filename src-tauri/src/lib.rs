@@ -557,7 +557,7 @@ async fn open_exported_file(path: String, prefer_krita: bool) -> Result<bool, St
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             let allowed = matches!(
                 ext.as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "pdf" | "cbz" | "zip" | "epub" | "psd" | "ora" | "kra" | "mangaclean" | "json" | "txt"
+                "png" | "jpg" | "jpeg" | "webp" | "pdf" | "cbz" | "zip" | "epub" | "psd" | "ora" | "kra" | "yuchiclean" | "mangaclean" | "json" | "txt"
             );
             if !allowed {
                 return Err(format!("Opening file type '.{ext}' is not permitted."));

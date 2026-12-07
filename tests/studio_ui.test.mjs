@@ -669,7 +669,7 @@ test('AtelierHomeScreen renders Studio Home Redesign v3 with single Vermilion CT
   assert.match(emptyHtml, /Seret folder, arsip, atau proyek ke sini/);
   assert.match(emptyHtml, /aria-describedby="hf-home-drop-formats"/);
   assert.match(emptyHtml, /PNG/);
-  assert.match(emptyHtml, /\.mangaclean/);
+  assert.match(emptyHtml, /\.yuchiclean/);
   assert.match(emptyHtml, /Beranda/);
   assert.match(emptyHtml, /Semua bab/);
   assert.match(emptyHtml, /Font komik/);

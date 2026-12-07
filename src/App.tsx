@@ -694,8 +694,8 @@ export default function App() {
   const onFiles = (files: File[], options?: { append?: boolean }) => {
     if (!files.length || jobActive) return;
     const append = options?.append ?? appendImport.current;
-    const isContainerName = (name: string) => /\.(mangaclean|cbz|zip|pdf)$/i.test(name);
-    const openingProject = !append && files.length === 1 && files[0].name.toLowerCase().endsWith('.mangaclean');
+    const isContainerName = (name: string) => /\.(yuchiclean|mangaclean|cbz|zip|pdf)$/i.test(name);
+    const openingProject = !append && files.length === 1 && /\.(yuchiclean|mangaclean)$/i.test(files[0].name);
     const openingContainer = !append && files.length === 1 && isContainerName(files[0].name);
     const discard = Boolean(displayDocument?.dirty);
     if (!append && discard && !window.confirm('Open another project and discard unsaved changes?')) return;
@@ -2202,7 +2202,7 @@ export default function App() {
       {
         id: 'save-project',
         group: 'Pipeline',
-        title: 'Save Project (.mangaclean)',
+        title: 'Save Project (.yuchiclean)',
         keywords: 'disk save',
         shortcut: 'Ctrl+S',
         icon: <Save size={16} strokeWidth={1.5} />,
@@ -2387,7 +2387,7 @@ export default function App() {
       });
     }}
   >
-    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.mangaclean,.cbz,.zip,.pdf" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
+    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.yuchiclean,.mangaclean,.cbz,.zip,.pdf" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
     <input ref={folderInput} className="visually-hidden" type="file" multiple {...{webkitdirectory:''}} onChange={event=>{const images=[...event.target.files ?? []].filter(file=>/\.(png|jpe?g|webp)$/i.test(file.name)); if (images.length) onFiles(images); else setError('No PNG, JPEG, or WEBP images were found in that folder.'); event.target.value='';}} />
     {activeView === 'home' ? (
       <>
@@ -2651,7 +2651,7 @@ export default function App() {
                       <button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button>
                       <button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button>
                     </div>
-                    <span className="empty-hint">PNG, JPEG, WEBP, CBZ, ZIP, PDF, or .mangaclean · Processing stays on this computer</span>
+                    <span className="empty-hint">PNG, JPEG, WEBP, CBZ, ZIP, PDF, or .yuchiclean · Processing stays on this computer</span>
                   </div>
                 </div>
               )}
@@ -2877,7 +2877,7 @@ export default function App() {
               ? 'Tambah ke Chapter Aktif (Page Strip)'
               : 'Buka Gambar, Arsip, atau PDF Baru'}
           </strong>
-          <span>PNG, JPG, WEBP, CBZ, ZIP, PDF, atau .mangaclean</span>
+          <span>PNG, JPG, WEBP, CBZ, ZIP, PDF, atau .yuchiclean</span>
         </div>
       </div>
     )}

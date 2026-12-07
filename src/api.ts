@@ -257,7 +257,7 @@ export class Api {
   async download(kind: string): Promise<void> {
     await this.downloadFromPath(
       `/v1/export/${kind}`,
-      `yuchi.${kind === 'project' ? 'mangaclean' : kind}`,
+      `yuchi.${kind === 'project' ? 'yuchiclean' : kind}`,
     );
   }
 
