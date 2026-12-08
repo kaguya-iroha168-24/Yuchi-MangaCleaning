@@ -693,7 +693,7 @@ export default function App() {
     appendImport.current = false;
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       void (async () => {
-        const picked = await pickExportDirectory();
+        const picked = await pickExportDirectory(undefined, 'Pilih Folder Manga');
         if (!picked) return;
         const discard = Boolean(displayDocument?.dirty);
         if (discard && !window.confirm('Open another project and discard unsaved changes?')) return;

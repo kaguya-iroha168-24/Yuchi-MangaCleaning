@@ -380,11 +380,12 @@ export async function fetchSystemTelemetry(api: Api | null): Promise<SystemTelem
   };
 }
 
-export async function pickExportDirectory(initialDir?: string): Promise<string | null> {
+export async function pickExportDirectory(initialDir?: string, title?: string): Promise<string | null> {
   if ('__TAURI_INTERNALS__' in window) {
     try {
       const picked = await invoke<string | null>('pick_export_directory', {
         initialDir: initialDir || null,
+        title: title || null,
       });
       return picked && picked.trim() ? picked.trim() : null;
     } catch {
