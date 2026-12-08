@@ -38,7 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { MangaCleanLogo } from './components/YuchiCleanIcons';
-import { Api, ApiError, type ChapterState, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect } from './api';
+import { Api, ApiError, type ChapterState, type DetectionMode, type Dialogue, type ExportPreflight, type Job, type PageComposition, type Preview, type State, type TextRegion, connect, pickExportDirectory } from './api';
 import { ChapterNavigator, type PageRailStat } from './components/ChapterNavigator';
 import { AtelierHomeScreen } from './components/AtelierHomeScreen';
 import { addOrUpdateRecentProject, updateProjectInfo, createThumbnailDataUrl } from './utils/recentProjectsStorage';
@@ -689,7 +689,39 @@ export default function App() {
 
   const resetSelection = () => { setActiveLayer(null); setSelected(new Set()); setSelectedTextIds(new Set()); setReorderMode(false); setReorderQueue([]); setActiveTextId(null); setSelectedDialogueId(null); typography.select(null); setPreview(null); setMaskUrl(null); setManualRect(null); setNewDialogue(''); };
   const choose = () => { appendImport.current = false; fileInput.current?.click(); };
-  const chooseFolder = () => { appendImport.current = false; folderInput.current?.click(); };
+  const chooseFolder = () => {
+    appendImport.current = false;
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      void (async () => {
+        const picked = await pickExportDirectory();
+        if (!picked) return;
+        const discard = Boolean(displayDocument?.dirty);
+        if (discard && !window.confirm('Open another project and discard unsaved changes?')) return;
+        void action(async () => {
+          await flushEdits();
+          await typography.abandon();
+          const client = api ?? await connect();
+          setApi(client);
+          setOperation('Opening folder…');
+          setOperationProgress(undefined);
+          const next = await client.post<State>('/v1/open-path', { path: picked, discard });
+          await refresh(client, true, next, () => {
+            resetSelection();
+            setQueuedPages(new Set());
+            setDetectAll(false);
+            setTool('select');
+            viewport.reset();
+            setStage('clean');
+            setPcdStage('cleaned');
+            viewport.update({ mode: 'onion', peek: false });
+            setActiveView('workspace');
+          });
+        }, 'Opening folder…');
+      })();
+      return;
+    }
+    folderInput.current?.click();
+  };
   const addPages = () => { appendImport.current = true; fileInput.current?.click(); };
   const addFolder = () => { appendImport.current = true; folderInput.current?.click(); };
   const onFiles = (files: File[], options?: { append?: boolean }) => {

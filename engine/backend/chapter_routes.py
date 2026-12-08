@@ -44,11 +44,46 @@ def open_chapter(m,path):
 
 def save_chapter(m):
     chapter=m.store.chapter
-    folder=m.ROOT/'outputs/projects';folder.mkdir(parents=True,exist_ok=True)
-    path=folder/('chapter-'+uuid4().hex+'.yui')
+    linked=getattr(chapter,'yui_path',None)
+    if linked is not None and Path(linked).parent.is_dir():
+        path=Path(linked)
+    else:
+        folder=m.ROOT/'outputs/projects';folder.mkdir(parents=True,exist_ok=True)
+        path=folder/('chapter-'+uuid4().hex+'.yui')
     chapter.save(m.store,path)
+    if m.store.document is not None:
+        m.store.document.saved_path=str(path)
+        m.store.document.project_name=path.name
     return dict(path=str(path),sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size,
                 revision=m.store.document.revision,verified=True,state=m.public_state())
+
+
+def autosave_linked_yui(m):
+    """Automatically persist .yui next to the source manga folder/file when opened from disk."""
+    try:
+        chapter=getattr(m.store,'chapter',None)
+        if chapter is not None:
+            linked=getattr(chapter,'yui_path',None)
+            if linked is not None and Path(linked).parent.is_dir():
+                path=Path(linked)
+                chapter.save(m.store,path)
+                if m.store.document is not None:
+                    m.store.document.saved_path=str(path)
+                    m.store.document.project_name=path.name
+                return str(path)
+        doc=getattr(m.store,'document',None)
+        if doc is not None:
+            linked=getattr(doc,'yui_path',None)
+            if linked is not None and Path(linked).parent.is_dir():
+                path=Path(linked)
+                from copy import deepcopy as _dc
+                m.save_project(path,_dc(doc.snapshot()))
+                doc.saved_path=str(path)
+                doc.project_name=path.name
+                return str(path)
+    except Exception:
+        pass
+    return None
 
 
 class ExportPages(BaseModel):
@@ -90,6 +125,9 @@ def register(namespace):
                 if target.is_file() and target.suffix.lower() in {'.yui', '.yuchiclean', '.mangaclean'}:
                     if chapter_manifest(target):
                         open_chapter(m, target)
+                        if getattr(store, 'chapter', None) is not None:
+                            store.chapter.source_folder = target.parent
+                            store.chapter.yui_path = target.with_suffix('.yui')
                         return m.public_state()
                     else:
                         data = m.load_project(target)
@@ -99,6 +137,8 @@ def register(namespace):
                                        bubbles=data["bubbles"], dialogues=data["dialogues"], region_graph=data["region_graph"],
                                        active_text_id=data["active_text_id"], detection_runs=data["detection_runs"], composition=data['composition'],
                                        project_name=target.name, healed_mask=data.get("healed_mask"), text_clean_mask=data.get("text_clean_mask"))
+                        doc.source_folder = target.parent
+                        doc.yui_path = target.with_suffix('.yui')
                         old_chapter = getattr(store, 'chapter', None)
                         store.document = doc
                         store.chapter = None
@@ -138,6 +178,8 @@ def register(namespace):
                         chapter.close()
                         raise
                     old_chapter = getattr(store, 'chapter', None)
+                    chapter.source_folder = target
+                    chapter.yui_path = target / f'{target.name}.yui'
                     store.chapter = chapter
                     if old_chapter is not None and old_chapter is not chapter and hasattr(old_chapter, 'close'):
                         old_chapter.close()
@@ -151,6 +193,9 @@ def register(namespace):
                     for mc in mc_files:
                         if chapter_manifest(mc):
                             open_chapter(m, mc)
+                            if getattr(store, 'chapter', None) is not None:
+                                store.chapter.source_folder = target
+                                store.chapter.yui_path = mc.with_suffix('.yui')
                             return m.public_state()
 
                     images = [f for f in target.iterdir() if f.is_file() and f.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}]
@@ -173,6 +218,8 @@ def register(namespace):
                         chapter.close()
                         raise
                     old_chapter = getattr(store, 'chapter', None)
+                    chapter.source_folder = target
+                    chapter.yui_path = target / f'{target.name}.yui'
                     store.chapter = chapter
                     if old_chapter is not None and old_chapter is not chapter and hasattr(old_chapter, 'close'):
                         old_chapter.close()

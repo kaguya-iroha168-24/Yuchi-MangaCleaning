@@ -2190,13 +2190,17 @@ def persist(kind: str, request: Request):
         if kind == 'project' and getattr(store,'chapter',None) and len(store.chapter.pages)>1:
             return save_chapter(__import__("types").SimpleNamespace(**globals()))
         if kind != 'project': require_export_ready(doc)
-        folder = ROOT / "outputs" / ("projects" if kind == "project" else "exports")
-        folder.mkdir(parents=True, exist_ok=True)
-        if not folder.resolve().is_relative_to(ROOT.resolve()):
-            raise HTTPException(500, "Direktori output berada di luar workspace Tauri.")
-        stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(doc.source_name).stem).strip("-")[:70] or "page"
-        extension = {"project": ".yui", "png": ".png", "jpeg": ".jpg"}[kind]
-        path = folder / f"{stem}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid4().hex[:8]}{extension}"
+        linked_yui = getattr(doc, "yui_path", None) if kind == "project" else None
+        if linked_yui is not None and Path(linked_yui).parent.is_dir():
+            path = Path(linked_yui)
+        else:
+            folder = ROOT / "outputs" / ("projects" if kind == "project" else "exports")
+            folder.mkdir(parents=True, exist_ok=True)
+            if not folder.resolve().is_relative_to(ROOT.resolve()):
+                raise HTTPException(500, "Direktori output berada di luar workspace Tauri.")
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(doc.source_name).stem).strip("-")[:70] or "page"
+            extension = {"project": ".yui", "png": ".png", "jpeg": ".jpg"}[kind]
+            path = folder / f"{stem}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid4().hex[:8]}{extension}"
         try:
             if kind == "project":
                 save_project(path, deepcopy(doc.snapshot()))
@@ -2258,14 +2262,15 @@ def main() -> None:
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, access_log=False))
     def _delayed_warm() -> None:
         from time import sleep
-        sleep(0.6)
+        if not detector_startup_cancel.is_set():
+            threading.Thread(target=warm_detector, args=(detector_startup_cancel,), daemon=True).start()
+        sleep(0.3)
         if not detector_startup_cancel.is_set():
             warmup_ogkalu_async()
-        sleep(1.9)
+        sleep(0.5)
         if not detector_startup_cancel.is_set():
             from YuchiClean.core.manga_inpaint import warmup_local_lama_async
             warmup_local_lama_async()
-            warm_detector(detector_startup_cancel)
 
     threading.Thread(target=_delayed_warm, daemon=True).start()
     if os.name == "nt" and os.environ.get("YUCHI_PARENT_PID", "").isdigit():

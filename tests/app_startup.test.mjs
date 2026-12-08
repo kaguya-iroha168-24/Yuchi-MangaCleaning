@@ -24,6 +24,7 @@ const stubIcons = () => ({
 const stubApi = () => ({
   ApiError: class extends Error {},
   connect: async () => null,
+  pickExportDirectory: async () => null,
   fetchSystemTelemetry: async () => ({
     device: { manufacturer: 'PC', model: 'Studio', displayName: 'Studio' },
     gpu: { name: 'Local GPU', shortName: 'Local GPU', driverVersion: 'N/A', cudaVersion: 'N/A', mode: 'CUDA', vramTotalGb: 8, vramUsedGb: 2, vramPercent: 25 },

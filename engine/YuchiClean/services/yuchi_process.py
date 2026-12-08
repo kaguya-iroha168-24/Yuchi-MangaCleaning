@@ -20,8 +20,13 @@ class DetectorUnavailable(RuntimeError):
 
 
 _session = None
+_session_ready = False
 _lock = threading.Lock()
-DETECTOR_IDLE_SECONDS = 300
+DETECTOR_IDLE_SECONDS = 1800
+
+
+def is_detector_warm() -> bool:
+    return _session_ready and _session is not None and _session.process.poll() is None
 
 
 def startup_gpu_available():
@@ -105,11 +110,12 @@ def close_detector(wait=True):
     if not wait:
         threading.Thread(target=close_detector, daemon=True).start()
         return
-    global _session
+    global _session, _session_ready
     with _lock:
         if _session is not None:
             _session.close()
             _session = None
+        _session_ready = False
 
 
 atexit.register(close_detector)
@@ -209,7 +215,7 @@ class YuchiProcess:
             request = dict(config, input=str(folder/'input.bmp'), output=str(folder/'result.json'),action=action)
             (folder/'request.json').write_text(json.dumps(request), encoding='utf-8')
             result_path = folder/'result.json'
-            global _session
+            global _session, _session_ready
             with _lock:
                 if startup_cancel is not None and (startup_cancel.is_set() or _session is not None):
                     return None
@@ -218,6 +224,7 @@ class YuchiProcess:
                     if _session is None or _session.key != key or _session.process.poll() is not None:
                         if _session is not None:
                             _session.close()
+                        _session_ready = False
                         _session = InferenceSession(config)
                     session = _session
                     if session.idle_timer:
@@ -243,13 +250,14 @@ class YuchiProcess:
                     hardware = result.get('hardware', {})
                     if (not result.get('ok') or hardware.get('cuda_failed')
                             or (startup_cancel is not None and not hardware.get('gpu_available'))):
-                        session.close();_session=None
+                        session.close();_session=None;_session_ready=False
                     else:
+                        _session_ready = True
                         def expire():
-                            global _session
+                            global _session, _session_ready
                             with _lock:
                                 if _session is session and session.idle_timer is timer:
-                                    session.close();_session=None
+                                    session.close();_session=None;_session_ready=False
                         timer=threading.Timer(DETECTOR_IDLE_SECONDS,expire)
                         session.idle_timer=timer;timer.daemon=True
                         try:timer.start()

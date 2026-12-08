@@ -636,6 +636,9 @@ def register(namespace):
                 try:
                     (m.CACHE/'last-scan-result.json').write_text(json.dumps(dict(jobId=job,status=status,detectedPages=detected,reusedPages=reused,recognizedRegions=recognized,cachedRegions=cached,errorCount=len(failures),processedPages=processed,cleanedRegions=cleaned,skippedRegions=skipped,alreadyProcessedRegions=already)),encoding='utf-8')
                 except OSError:pass
+                if status=='done' and (cleaned or detected):
+                    from backend.chapter_routes import autosave_linked_yui
+                    autosave_linked_yui(m)
                 store.job.update(status=status,stage='done',editingAllowed=False,progress=1,result=dict(detectedPages=detected,reusedPages=reused,recognizedRegions=recognized,cachedRegions=cached,failures=failures,processedPages=processed,attemptedPages=len(ids),cleanedRegions=cleaned,skippedRegions=skipped,alreadyProcessedRegions=already,pages=page_results,translationStatus='unavailable' if payload.automatic_clean else None,outputMode=output_mode))
                 if text_only:
                     store.job['result']['textRegionsDetected'] = text_regions

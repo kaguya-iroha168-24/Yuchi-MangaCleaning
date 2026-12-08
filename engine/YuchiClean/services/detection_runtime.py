@@ -2,7 +2,7 @@
 from threading import Event
 from copy import deepcopy
 from .detection import SHIMA, detect
-from .yuchi_process import close_detector, detection_config
+from .yuchi_process import close_detector, detection_config, is_detector_warm
 
 
 class DetectionCancelled(RuntimeError):
@@ -15,7 +15,9 @@ def detect_with_fallback(provider, source, working, device, cancel: Event, on_fa
     if config is not None: config['device'] = device
     if cancel.is_set(): raise DetectionCancelled('Scan cancelled before inference.')
     if on_progress:
-        try: on_progress(0.12, 'Running YOLO bubble detector')
+        try:
+            msg = 'Running YOLO bubble detector' if (provider != SHIMA or is_detector_warm()) else 'Warming up YOLO Shima GPU (first run only)…'
+            on_progress(0.12, msg)
         except Exception: pass
     reason = None
     attempts = []
