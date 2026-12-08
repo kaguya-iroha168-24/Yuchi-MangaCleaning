@@ -69,7 +69,7 @@ Pilih salah satu cara berikut:
   - OCR lokal: **PP-OCRv4 English (ONNX)**, **Windows OCR**, dan dukungan opsional **Manga OCR**.
   - Terjemahan API (**Gemini**, **OpenAI**, **DeepSeek**) + **Manual Bridge (`.txt`)** berbasis ID stabil `[P01-B01]` untuk *copy-paste* tanpa API.
 - **Tipografi, Chapter & Ekspor Resolusi Asli:**
-  - *Live Typesetting* (Auto-Fit, 5 preset, font `.ttf`/`.otf`), dukungan berkas tunggal / folder / **`.cbz` / `.pdf` / `.mangaclean`**, serta ekspor **`.png` / `.jpg` / `.cbz` / `.pdf` / `.zip` / Krita `.ora` / Layered `.psd`**.
+  - *Live Typesetting* (Auto-Fit, 5 preset, font `.ttf`/`.otf`), dukungan berkas tunggal / folder / **`.cbz` / `.pdf` / `.yui`**, serta ekspor **`.png` / `.jpg` / `.cbz` / `.pdf` / `.zip` / Krita `.ora` / Layered `.psd`**.
 
 ---
 

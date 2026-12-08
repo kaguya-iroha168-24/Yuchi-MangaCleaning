@@ -48,6 +48,7 @@ import { ContextToolbar, DockResizeHandle, EngineStatusBar, FeatureBadge, Inspec
 import { PreferencesDialog, QuickExportDialog, type SettingsSectionId, type TranslationSettings } from './components/PreferencesDialog';
 import { type HealingToolMode } from './components/HealingPanel';
 import { CleanInspector, type CleanAccordion } from './components/CleanInspector';
+import { PageLayersStack } from './components/PageLayersStack';
 import { TranslateInspector } from './components/TranslateInspector';
 import { ManualBridgeModal, ManualBridgeToast, type ManualBridgeApplyReceipt } from './components/ManualBridgeModal';
 import { OnCanvasHud } from './components/OnCanvasHud';
@@ -694,8 +695,8 @@ export default function App() {
   const onFiles = (files: File[], options?: { append?: boolean }) => {
     if (!files.length || jobActive) return;
     const append = options?.append ?? appendImport.current;
-    const isContainerName = (name: string) => /\.(yuchiclean|mangaclean|cbz|zip|pdf)$/i.test(name);
-    const openingProject = !append && files.length === 1 && /\.(yuchiclean|mangaclean)$/i.test(files[0].name);
+    const isContainerName = (name: string) => /\.(yui|yuchiclean|mangaclean|cbz|zip|pdf)$/i.test(name);
+    const openingProject = !append && files.length === 1 && /\.(yui|yuchiclean|mangaclean)$/i.test(files[0].name);
     const openingContainer = !append && files.length === 1 && isContainerName(files[0].name);
     const discard = Boolean(displayDocument?.dirty);
     if (!append && discard && !window.confirm('Open another project and discard unsaved changes?')) return;
@@ -1330,6 +1331,39 @@ export default function App() {
     return requestPromise;
   };
   const deleteDialogue = (id: string) => { if (api) void action(async () => { await flushEdits(); setState(await api.post<State>(`/v1/dialogues/${encodeURIComponent(id)}/delete`)); setSelectedDialogueId(null); }); };
+  const deleteBubbleById = (id: string) => {
+    if (!api || !document) return;
+    void action(async () => {
+      await flushEdits();
+      const next = await api.post<State>(`/v1/bubbles/${encodeURIComponent(id)}/delete`, { pageId: document.pageId });
+      await refresh(api, false, next, () => {
+        setSelected(prev => {
+          const copy = new Set(prev);
+          copy.delete(id);
+          return copy;
+        });
+      });
+    }, 'Removing bubble…');
+  };
+  const reorderBubbleByOffset = (id: string, direction: 'up' | 'down') => {
+    if (!api || !document) return;
+    const ids = document.bubbles.map(b => b.id);
+    const idx = ids.indexOf(id);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= ids.length) return;
+    const nextIds = [...ids];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    void action(async () => {
+      await flushEdits();
+      const next = await api.post<State>('/v1/bubbles/reorder', { pageId: document.pageId, ids: nextIds });
+      setState(previous => ({ ...next, job: previous.job }));
+    });
+  };
+  const toggleDialogueVisible = (id: string, nextVisible: boolean) => {
+    typography.edit(id, { visible: nextVisible });
+    void typography.flush().catch(() => {});
+  };
 
   const currentPageId = document?.pageId ?? '';
   const approvedBubbles = useMemo(() => approvedMap[currentPageId] ?? new Set<string>(), [approvedMap, currentPageId]);
@@ -2202,7 +2236,7 @@ export default function App() {
       {
         id: 'save-project',
         group: 'Pipeline',
-        title: 'Save Project (.yuchiclean)',
+        title: 'Save Project (.yui)',
         keywords: 'disk save',
         shortcut: 'Ctrl+S',
         icon: <Save size={16} strokeWidth={1.5} />,
@@ -2387,7 +2421,7 @@ export default function App() {
       });
     }}
   >
-    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.yuchiclean,.mangaclean,.cbz,.zip,.pdf" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
+    <input ref={fileInput} className="visually-hidden" type="file" accept=".png,.jpg,.jpeg,.webp,.yui,.yuchiclean,.mangaclean,.cbz,.zip,.pdf" multiple onChange={event => { onFiles([...event.target.files ?? []]); event.target.value = ''; }} />
     <input ref={folderInput} className="visually-hidden" type="file" multiple {...{webkitdirectory:''}} onChange={event=>{const images=[...event.target.files ?? []].filter(file=>/\.(png|jpe?g|webp)$/i.test(file.name)); if (images.length) onFiles(images); else setError('No PNG, JPEG, or WEBP images were found in that folder.'); event.target.value='';}} />
     {activeView === 'home' ? (
       <>
@@ -2651,7 +2685,7 @@ export default function App() {
                       <button className="text-command primary large" onClick={choose}><FolderOpen size={18} /> Open Image or Project</button>
                       <button className="text-command large" onClick={chooseFolder}>Open Chapter Folder</button>
                     </div>
-                    <span className="empty-hint">PNG, JPEG, WEBP, CBZ, ZIP, PDF, or .yuchiclean · Processing stays on this computer</span>
+                    <span className="empty-hint">PNG, JPEG, WEBP, CBZ, ZIP, PDF, or .yui · Processing stays on this computer</span>
                   </div>
                 </div>
               )}
@@ -2703,6 +2737,42 @@ export default function App() {
                       disabled={!api || busy || running}
                       openCard={cleanAccordion}
                       onOpenCard={setCleanAccordion}
+                      layersNode={
+                        <PageLayersStack
+                          bubbles={document.bubbles}
+                          dialogues={document.dialogues ?? []}
+                          textRegions={document.textRegions ?? []}
+                          typography={typography}
+                          selectedBubbleIds={selected}
+                          selectedDialogueId={activeDialogue?.id ?? null}
+                          showTypography={showTypography}
+                          onToggleTypography={() => setShowTypography(v => !v)}
+                          showBoxes={showBoxes}
+                          onToggleBoxes={() => setShowBoxes(v => !v)}
+                          showWorking={showWorking}
+                          onToggleWorking={() => setShowWorking(v => !v)}
+                          showMask={showMask}
+                          onToggleMask={() => {
+                            const next = !showMask;
+                            setShowMask(next);
+                            if (next && !maskUrl && api) {
+                              void api.image('mask').then(url => setMaskUrl(url)).catch(() => {});
+                            }
+                          }}
+                          artworkLocked={Boolean(composition.artwork_locked)}
+                          onToggleArtworkLock={() => changeComposition({ artwork_locked: !composition.artwork_locked })}
+                          layerOpacity={layerOpacity}
+                          onLayerOpacityChange={(key, val) => setLayerOpacity(prev => ({ ...prev, [key]: val }))}
+                          onSelectBubble={id => selectFromScript(id, false)}
+                          onSelectDialogue={selectDialogue}
+                          onReorderBubble={reorderBubbleByOffset}
+                          onDeleteBubble={deleteBubbleById}
+                          onDeleteDialogue={deleteDialogue}
+                          onToggleDialogueVisible={toggleDialogueVisible}
+                          disabled={!api || busy || running}
+                          compact
+                        />
+                      }
                       dimensions={{
                         width: resizeWidth,
                         height: resizeHeight,
@@ -2781,6 +2851,41 @@ export default function App() {
                         onAdvancedOpenChange={setTypesetAdvancedOpen}
                         activePresetSlot={activePresetSlot}
                         onApplyPreset={applyTypographyPreset}
+                        layersNode={
+                          <PageLayersStack
+                            bubbles={document.bubbles}
+                            dialogues={document.dialogues ?? []}
+                            textRegions={document.textRegions ?? []}
+                            typography={typography}
+                            selectedBubbleIds={selected}
+                            selectedDialogueId={activeDialogue?.id ?? null}
+                            showTypography={showTypography}
+                            onToggleTypography={() => setShowTypography(v => !v)}
+                            showBoxes={showBoxes}
+                            onToggleBoxes={() => setShowBoxes(v => !v)}
+                            showWorking={showWorking}
+                            onToggleWorking={() => setShowWorking(v => !v)}
+                            showMask={showMask}
+                            onToggleMask={() => {
+                              const next = !showMask;
+                              setShowMask(next);
+                              if (next && !maskUrl && api) {
+                                void api.image('mask').then(url => setMaskUrl(url)).catch(() => {});
+                              }
+                            }}
+                            artworkLocked={Boolean(composition.artwork_locked)}
+                            onToggleArtworkLock={() => changeComposition({ artwork_locked: !composition.artwork_locked })}
+                            layerOpacity={layerOpacity}
+                            onLayerOpacityChange={(key, val) => setLayerOpacity(prev => ({ ...prev, [key]: val }))}
+                            onSelectBubble={id => selectFromScript(id, false)}
+                            onSelectDialogue={selectDialogue}
+                            onReorderBubble={reorderBubbleByOffset}
+                            onDeleteBubble={deleteBubbleById}
+                            onDeleteDialogue={deleteDialogue}
+                            onToggleDialogueVisible={toggleDialogueVisible}
+                            disabled={!api || busy || running || regionGesture}
+                          />
+                        }
                         overflowAlert={
                           overflowEntries.length > 0
                             ? {
@@ -2877,7 +2982,7 @@ export default function App() {
               ? 'Tambah ke Chapter Aktif (Page Strip)'
               : 'Buka Gambar, Arsip, atau PDF Baru'}
           </strong>
-          <span>PNG, JPG, WEBP, CBZ, ZIP, PDF, atau .yuchiclean</span>
+          <span>PNG, JPG, WEBP, CBZ, ZIP, PDF, atau .yui</span>
         </div>
       </div>
     )}

@@ -231,6 +231,7 @@ export function TypographyControls({
   onAdvancedOpenChange,
   activePresetSlot,
   onApplyPreset,
+  layersNode,
 }: {
   api: Api | null;
   session: TypographySession;
@@ -263,6 +264,7 @@ export function TypographyControls({
   onAdvancedOpenChange?: (next: boolean) => void;
   activePresetSlot?: number | null;
   onApplyPreset?: (slot: 1 | 2 | 3 | 4 | 5) => void;
+  layersNode?: ReactNode;
 }) {
   const live = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const [fonts, setFonts] = useState<FontEntry[]>([]);
@@ -700,7 +702,9 @@ export function TypographyControls({
         </>
       ) : (
         <div className="hf-inspector-scroll">
-          {allDialogues.length > 0 ? (
+          {layersNode ? (
+            layersNode
+          ) : allDialogues.length > 0 ? (
             <TypographyLayerList
               session={session}
               dialogues={allDialogues}

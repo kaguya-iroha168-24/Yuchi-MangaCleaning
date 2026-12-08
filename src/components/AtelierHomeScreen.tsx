@@ -75,7 +75,7 @@ const STATUS_SHORTCUTS = [
   { keys: 'Ctrl ,', label: 'Pengaturan' },
 ] as const;
 
-const FORMAT_LIST = ['PNG', 'JPG', 'WEBP', 'CBZ', 'PDF', '.yuchiclean'] as const;
+const FORMAT_LIST = ['PNG', 'JPG', 'WEBP', 'CBZ', 'PDF', '.yui'] as const;
 
 function formatVramCompact(telemetry: SystemTelemetry | null): string {
   if (!telemetry?.gpu) return 'CPU';

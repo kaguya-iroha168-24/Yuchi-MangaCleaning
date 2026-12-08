@@ -279,7 +279,7 @@ def check_idle(editing=False) -> None:
 
 async def bounded_upload(upload: UploadFile, limit: int) -> Path:
     suffix = Path(upload.filename or "").suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mangaclean", *ARCHIVE_CONTAINER_EXTS}:
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".yui", ".yuchiclean", ".mangaclean", *ARCHIVE_CONTAINER_EXTS}:
         raise HTTPException(400, "Format berkas tidak didukung.")
     folder = CACHE / "uploads"
     folder.mkdir(parents=True, exist_ok=True)
@@ -361,9 +361,9 @@ async def open_file(request: Request, file: UploadFile):
             raise HTTPException(409, "Perubahan belum disimpan. Konfirmasi sebelum membuka berkas lain.")
     suffix = Path(file.filename or "").suffix.lower()
     is_container = suffix in ARCHIVE_CONTAINER_EXTS
-    path = await bounded_upload(file, 300_000_000 if (suffix == ".mangaclean" or is_container) else 100_000_000)
+    path = await bounded_upload(file, 300_000_000 if (suffix in {".yui", ".yuchiclean", ".mangaclean"} or is_container) else 100_000_000)
     try:
-        if suffix == ".mangaclean" and chapter_manifest(path):
+        if suffix in {".yui", ".yuchiclean", ".mangaclean"} and chapter_manifest(path):
             with store.lock:
                 check_idle()
                 if store.document and (store.document.dirty or (chapter_state(store) or {}).get("dirty")) and not discard:
@@ -394,14 +394,14 @@ async def open_file(request: Request, file: UploadFile):
             except Exception:
                 chapter.close()
                 raise
-        if suffix == ".mangaclean":
+        if suffix in {".yui", ".yuchiclean", ".mangaclean"}:
             data = load_project(path)
             source = data["source"]
             doc = Document(source=source, working=data["clean"] if data["clean"] is not None else source.copy(),
                            source_name=data["path"], mask=data["mask"], manual_mask=data["manual_mask"],
                            bubbles=data["bubbles"], dialogues=data["dialogues"], region_graph=data["region_graph"],
                            active_text_id=data["active_text_id"], detection_runs=data["detection_runs"], composition=data['composition'],
-                           project_name=Path(file.filename or "project.mangaclean").name,
+                           project_name=Path(file.filename or "project.yui").name,
                            healed_mask=data.get("healed_mask"), text_clean_mask=data.get("text_clean_mask"))
         else:
             source = read_image(path)
@@ -2195,7 +2195,7 @@ def persist(kind: str, request: Request):
         if not folder.resolve().is_relative_to(ROOT.resolve()):
             raise HTTPException(500, "Direktori output berada di luar workspace Tauri.")
         stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(doc.source_name).stem).strip("-")[:70] or "page"
-        extension = {"project": ".mangaclean", "png": ".png", "jpeg": ".jpg"}[kind]
+        extension = {"project": ".yui", "png": ".png", "jpeg": ".jpg"}[kind]
         path = folder / f"{stem}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid4().hex[:8]}{extension}"
         try:
             if kind == "project":
@@ -2325,8 +2325,8 @@ def export(kind: str, request: Request):
         check_idle(); doc = store.require()
         folder = CACHE / "exports"; folder.mkdir(exist_ok=True)
         if kind == "project":
-            name = Path(doc.source_name).stem + ".mangaclean"
-            path = folder / f"{uuid4().hex}.mangaclean"
+            name = Path(doc.source_name).stem + ".yui"
+            path = folder / f"{uuid4().hex}.yui"
             try: save_project(path, deepcopy(doc.snapshot()))
             except ValueError as error: raise HTTPException(422, str(error)) from error
             # Browser downloads cannot prove the user actually saved the file.

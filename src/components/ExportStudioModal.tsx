@@ -85,7 +85,7 @@ export function ExportStudioModal(props: ExportStudioModalProps) {
   const totalPages = Math.max(1, props.chapterPages.length);
   const defaultSeries =
     props.projectMeta?.seriesTitle ||
-    props.document.projectName?.replace(/\.mangaclean$/i, '') ||
+    props.document.projectName?.replace(/\.(yui|yuchiclean|mangaclean)$/i, '') ||
     props.document.sourceName.replace(/\.[^/.]+$/, '');
   const defaultChapter = props.projectMeta?.chapterNumber || '1';
   const defaultLang = props.projectMeta?.languagePair?.toLowerCase().includes('en') ? 'en' : 'id';

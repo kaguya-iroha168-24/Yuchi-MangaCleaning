@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Eraser,
   Layers,
@@ -60,6 +60,7 @@ export function CleanInspector({
   openCard,
   onOpenCard,
   dimensions,
+  layersNode,
 }: {
   healEngineMode: 'auto' | 'local' | 'ai';
   onHealEngineMode: (mode: 'auto' | 'local' | 'ai') => void;
@@ -112,6 +113,7 @@ export function CleanInspector({
     onApply: () => void;
     onReset: () => void;
   };
+  layersNode?: ReactNode;
 }) {
   const [internalOpen, setInternalOpen] = useState<CleanAccordion>(null);
   const activeCard = openCard !== undefined ? openCard : internalOpen;
@@ -305,30 +307,34 @@ export function CleanInspector({
           open={activeCard === 'layers'}
           onToggle={() => toggleCard('layers')}
         >
-          <HfLayerRow
-            name="Cleaned / Inpainted"
-            visible={showWorking}
-            opacity={layerOpacity.working}
-            onToggleVisible={onToggleWorking}
-            onOpacityChange={next => onLayerOpacityChange('working', next)}
-          />
-          <HfLayerRow
-            name="Manual Heal Mask"
-            visible={showMaskOverlay}
-            opacity={layerOpacity.mask}
-            onToggleVisible={() => onShowMaskOverlay(!showMaskOverlay)}
-            onOpacityChange={next => onLayerOpacityChange('mask', next)}
-          />
-          <HfLayerRow
-            name="Original Raw Scan"
-            visible={true}
-            lockable
-            locked={artworkLocked}
-            opacity={layerOpacity.original}
-            onToggleVisible={() => {}}
-            onToggleLock={onToggleArtworkLock}
-            onOpacityChange={next => onLayerOpacityChange('original', next)}
-          />
+          {layersNode ?? (
+            <>
+              <HfLayerRow
+                name="Cleaned / Inpainted"
+                visible={showWorking}
+                opacity={layerOpacity.working}
+                onToggleVisible={onToggleWorking}
+                onOpacityChange={next => onLayerOpacityChange('working', next)}
+              />
+              <HfLayerRow
+                name="Manual Heal Mask"
+                visible={showMaskOverlay}
+                opacity={layerOpacity.mask}
+                onToggleVisible={() => onShowMaskOverlay(!showMaskOverlay)}
+                onOpacityChange={next => onLayerOpacityChange('mask', next)}
+              />
+              <HfLayerRow
+                name="Original Raw Scan"
+                visible={true}
+                lockable
+                locked={artworkLocked}
+                opacity={layerOpacity.original}
+                onToggleVisible={() => {}}
+                onToggleLock={onToggleArtworkLock}
+                onOpacityChange={next => onLayerOpacityChange('original', next)}
+              />
+            </>
+          )}
         </HfDisclosureCard>
 
         {dimensions && (

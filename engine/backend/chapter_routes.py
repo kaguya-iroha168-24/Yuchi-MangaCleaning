@@ -45,7 +45,7 @@ def open_chapter(m,path):
 def save_chapter(m):
     chapter=m.store.chapter
     folder=m.ROOT/'outputs/projects';folder.mkdir(parents=True,exist_ok=True)
-    path=folder/('chapter-'+uuid4().hex+'.mangaclean')
+    path=folder/('chapter-'+uuid4().hex+'.yui')
     chapter.save(m.store,path)
     return dict(path=str(path),sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size,
                 revision=m.store.document.revision,verified=True,state=m.public_state())
@@ -86,8 +86,8 @@ def register(namespace):
             if not payload.discard and store.document and (store.document.dirty or (chapter_state(store) or {}).get('dirty')):
                 raise HTTPException(409, 'Save current project or discard changes before opening another project.')
             try:
-                # 1. If it's a chapter package or single-page project .mangaclean file
-                if target.is_file() and target.suffix.lower() == '.mangaclean':
+                # 1. If it's a chapter package or single-page project .yui/.yuchiclean/.mangaclean file
+                if target.is_file() and target.suffix.lower() in {'.yui', '.yuchiclean', '.mangaclean'}:
                     if chapter_manifest(target):
                         open_chapter(m, target)
                         return m.public_state()
@@ -147,7 +147,7 @@ def register(namespace):
 
                 # 3. If it's a directory
                 if target.is_dir():
-                    mc_files = [f for f in target.glob('*.mangaclean') if f.is_file()]
+                    mc_files = [f for pat in ('*.yui', '*.yuchiclean', '*.mangaclean') for f in target.glob(pat) if f.is_file()]
                     for mc in mc_files:
                         if chapter_manifest(mc):
                             open_chapter(m, mc)
@@ -193,7 +193,7 @@ def register(namespace):
         if not folder.exists() or not folder.is_dir():
             folder = m.ROOT / 'outputs/projects'
             folder.mkdir(parents=True, exist_ok=True)
-        manifest_file = folder / 'project.mangaclean.json'
+        manifest_file = folder / 'project.yui.json'
         try:
             manifest_file.write_text(json.dumps(payload.manifest, indent=2), encoding='utf-8')
             return dict(ok=True, path=str(manifest_file))
