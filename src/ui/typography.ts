@@ -81,10 +81,21 @@ function measureLayoutAtSize(input: AutoFitInput, fontSize: number, wrapWidth: n
   let maxWordWidth = 0;
 
   for (const para of paragraphs) {
-    const words = para.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) {
+    const rawWords = para.trim().split(/\s+/).filter(Boolean);
+    if (rawWords.length === 0) {
       lines.push('');
       continue;
+    }
+    const words: string[] = [];
+    for (const token of rawWords) {
+      if (token.includes('-') && token.length > 2 && measureRunWidth(token, font, fontSize, letterSpacing, input.measureTextWidth) > wrapWidth) {
+        const segments = token.split(/(?<=-)/).filter(Boolean);
+        if (segments.length > 1) {
+          words.push(...segments);
+          continue;
+        }
+      }
+      words.push(token);
     }
     let currentLine = '';
     for (const word of words) {

@@ -25,6 +25,80 @@ class DetectionBatch:
     metadata: dict
 
 
+def _outer_margin_white_mask(gray: np.ndarray) -> np.ndarray:
+    """Return boolean mask of bright page-margin pixels connected to the page perimeter."""
+    h, w = gray.shape[:2]
+    if h < 8 or w < 8:
+        return np.zeros((h, w), dtype=bool)
+    dark_wall = (gray < 200).astype(np.uint8) * 255
+    # Seal 1-2px gaps in hand-drawn bubble/panel outlines without closing open margins.
+    sealed = cv2.dilate(dark_wall, np.ones((3, 3), np.uint8))
+    open_white = (sealed == 0).astype(np.uint8)
+    count, labels = cv2.connectedComponents(open_white)
+    if count <= 1:
+        return np.zeros((h, w), dtype=bool)
+    border_labels = np.unique(np.concatenate([
+        labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1],
+    ]))
+    border_labels = border_labels[border_labels > 0]
+    if border_labels.size == 0:
+        return np.zeros((h, w), dtype=bool)
+    lut = np.zeros(count, dtype=bool)
+    lut[border_labels] = True
+    return lut[labels]
+
+
+def _is_unenclosed_margin_text(gray: np.ndarray, outer_margin: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> bool:
+    """Reject free-floating text on the outer white page margin that has no enclosing bubble wall."""
+    h, w = gray.shape[:2]
+    bw, bh = x1 - x0, y1 - y0
+    if bw < 8 or bh < 8 or not np.any(outer_margin):
+        return False
+    box_gray = gray[y0:y1, x0:x1]
+    box_bright = box_gray >= 200
+    bright_count = int(np.count_nonzero(box_bright))
+    if bright_count < 0.45 * bw * bh:
+        return False
+    margin_leak = float(np.count_nonzero(box_bright & outer_margin[y0:y1, x0:x1])) / float(max(1, bright_count))
+    if margin_leak < 0.65:
+        return False
+
+    outward = 4
+    inward = max(6, min(16, min(bw, bh) // 3))
+
+    def _side_is_open_margin(strip_gray: np.ndarray, strip_margin: np.ndarray, axis: int) -> bool:
+        if strip_gray.size == 0:
+            return True
+        # A side is open white margin when most positions along its length have no dark wall
+        # and belong to the page's outer white margin.
+        has_dark = np.any(strip_gray < 200, axis=axis)
+        has_margin = np.any(strip_margin, axis=axis)
+        return float(np.mean((~has_dark) & has_margin)) >= 0.65
+
+    top_open = (y0 <= 2) or _side_is_open_margin(
+        gray[max(0, y0 - outward):min(h, y0 + inward), x0:x1],
+        outer_margin[max(0, y0 - outward):min(h, y0 + inward), x0:x1],
+        axis=0,
+    )
+    bottom_open = (y1 >= h - 2) or _side_is_open_margin(
+        gray[max(0, y1 - inward):min(h, y1 + outward), x0:x1],
+        outer_margin[max(0, y1 - inward):min(h, y1 + outward), x0:x1],
+        axis=0,
+    )
+    left_open = (x0 <= 2) or _side_is_open_margin(
+        gray[y0:y1, max(0, x0 - outward):min(w, x0 + inward)],
+        outer_margin[y0:y1, max(0, x0 - outward):min(w, x0 + inward)],
+        axis=1,
+    )
+    right_open = (x1 >= w - 2) or _side_is_open_margin(
+        gray[y0:y1, max(0, x1 - inward):min(w, x1 + outward)],
+        outer_margin[y0:y1, max(0, x1 - inward):min(w, x1 + outward)],
+        axis=1,
+    )
+    open_sides = int(top_open) + int(bottom_open) + int(left_open) + int(right_open)
+    return open_sides >= 2
+
+
 def detect(provider, source, working, padding=2, config=None):
     validate_image(source)
     validate_image(working)
@@ -49,7 +123,10 @@ def detect(provider, source, working, padding=2, config=None):
     if metadata.get('input_shape') != list(source.shape):
         raise ValueError('Inference metadata does not match native image dimensions.')
     height, width = source.shape[:2]
+    source_gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+    outer_margin = _outer_margin_white_mask(source_gray)
     bubbles = []
+    skipped_non_bubble = 0
     for prediction in result['predictions']:
         values = prediction['xyxy']
         score = float(prediction['confidence'])
@@ -60,6 +137,9 @@ def detect(provider, source, working, padding=2, config=None):
         x0, y0 = max(0, math.floor(values[0])), max(0, math.floor(values[1]))
         x1, y1 = min(width, math.ceil(values[2])), min(height, math.ceil(values[3]))
         if min(x1-x0, y1-y0) < (1 if provider == SHIMA else 8):
+            continue
+        if _is_unenclosed_margin_text(source_gray, outer_margin, x0, y0, x1, y1):
+            skipped_non_bubble += 1
             continue
         native_box = [x0, y0, x1-x0, y1-y0]
         # A small native margin lets CV find an enclosed interior at the box edge.
@@ -121,6 +201,7 @@ def detect(provider, source, working, padding=2, config=None):
     metadata['candidate_count'] = len(bubbles)
     metadata['post_nms_count'] = len(result['predictions'])
     metadata['adapter_count'] = len(bubbles)
-    metadata['skipped_degenerate_count'] = len(result['predictions']) - len(bubbles)
+    metadata['skipped_non_bubble_count'] = skipped_non_bubble
+    metadata['skipped_degenerate_count'] = len(result['predictions']) - len(bubbles) - skipped_non_bubble
     metadata['scan_total_s'] = perf_counter()-started
     return DetectionBatch(sorted(bubbles, key=lambda bubble: (bubble.rect[1], bubble.rect[0])), metadata)

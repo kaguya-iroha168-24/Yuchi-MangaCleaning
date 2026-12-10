@@ -97,6 +97,14 @@ test('computeAutoFitFontSize picks max fitting size in 11-32px and flags overflo
   });
   assert.equal(unbrokenWordOverflow.fontSize, 11);
   assert.equal(unbrokenWordOverflow.isOverflowing, true);
+
+  const hyphenatedFit = computeAutoFitFontSize({
+    text: 'HAH? TERUS KENAPA MOGAWA-SENSEI ADA DI SINI?',
+    boxWidth: 96,
+    boxHeight: 150,
+    measureTextWidth: measure,
+  });
+  assert.equal(hyphenatedFit.isOverflowing, false);
 });
 
 test('evaluateDialogueOverflow checks manual locked size when auto_fit is false', () => {

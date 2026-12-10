@@ -267,6 +267,47 @@ class FpAndShapeTests(unittest.TestCase):
         m4, _ = prepare_text_selection(hair_img, (60, 70, 100, 115))
         self.assertEqual(int(np.count_nonzero((m4 > 0) & (hair > 0))), 0)
 
+    def test_bubble_detection_rejects_unenclosed_outer_margin_text_but_keeps_real_bubbles(self):
+        from YuchiClean.services.detection import _is_unenclosed_margin_text, _outer_margin_white_mask
+
+        # Synthetic manga page (600x440) with white outer margins, top panel, middle panel,
+        # unenclosed vertical margin text on the far-left (like Box 04), an enclosed oval bubble,
+        # a panel-edge clipped bubble, and a full-bleed page-edge clipped bubble.
+        page = np.full((600, 440, 3), 255, np.uint8)
+        # Top panel border
+        cv2.rectangle(page, (10, 20), (420, 200), (0, 0, 0), 3)
+        # Middle-right panel (leaves a left outer margin x=0..65)
+        cv2.rectangle(page, (68, 215), (420, 460), (0, 0, 0), 3)
+        # 1. Unenclosed vertical margin text in far-left outer margin (top touches top panel, right touches middle panel)
+        for idx, ch in enumerate('EXAMS'):
+            cv2.putText(page, ch, (18, 250 + idx * 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        # 2. Enclosed oval speech bubble inside middle panel
+        cv2.ellipse(page, (170, 330), (55, 70), 0, 0, 360, (255, 255, 255), -1)
+        cv2.ellipse(page, (170, 330), (55, 70), 0, 0, 360, (0, 0, 0), 2)
+        cv2.putText(page, 'HI', (152, 338), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 0, 0), 2)
+        # 3. Panel-edge clipped bubble (top & right touch panel borders, left & bottom have curved bubble wall)
+        cv2.ellipse(page, (400, 260), (60, 75), 0, 90, 270, (0, 0, 0), 2)
+        cv2.putText(page, 'OK', (355, 268), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        # 4. Standalone outer-margin footer text (open on 3-4 sides)
+        cv2.putText(page, 'SIDE NOTE', (120, 540), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        # 5. Full-bleed page-edge clipped bubble (only left side x=0 is open; top, right, bottom have drawn bubble walls)
+        cv2.ellipse(page, (0, 520), (55, 40), 0, -90, 90, (0, 0, 0), 2)
+        cv2.putText(page, 'YO', (8, 526), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 2)
+
+        gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+        outer = _outer_margin_white_mask(gray)
+
+        # Unenclosed outer-margin vertical text (Box 04 geometry) -> MUST reject
+        self.assertTrue(_is_unenclosed_margin_text(gray, outer, 0, 204, 65, 420))
+        # Standalone outer-margin text -> MUST reject
+        self.assertTrue(_is_unenclosed_margin_text(gray, outer, 110, 515, 260, 555))
+        # Enclosed oval bubble -> MUST keep
+        self.assertFalse(_is_unenclosed_margin_text(gray, outer, 110, 255, 230, 405))
+        # Panel-edge clipped bubble -> MUST keep
+        self.assertFalse(_is_unenclosed_margin_text(gray, outer, 335, 215, 420, 340))
+        # Full-bleed page-edge clipped bubble (3 drawn walls, only 1 side open) -> MUST keep
+        self.assertFalse(_is_unenclosed_margin_text(gray, outer, 0, 478, 58, 562))
+
 
 if __name__ == '__main__':
     unittest.main()
